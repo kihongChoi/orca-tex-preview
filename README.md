@@ -1,0 +1,41 @@
+# LaTeX Preview for Orca
+
+Live **PDF.js** vector preview, automatic rebuild on save, LaTeX syntax highlighting, and **bidirectional SyncTeX** for `.tex` files inside [Orca](https://www.onorca.dev).
+
+## Features
+
+- **LaTeX Studio (Custom `.tex` Editor)**: Side-by-side `.tex` editor with syntax highlighting, active-line indicator, resizable split divider, and live vector PDF preview.
+- **Sidebar Preview Panel**: Dedicated `LaTeX Preview` sidebar panel for viewing and building any `.tex` file in the active workspace.
+- **Real Vector PDF.js Rendering**: Crisp HiDPI `<canvas>` rendering with selectable/copyable text, single-page (`1P`) and two-page side-by-side (`2P`) layouts, zoom (`−` / `Fit` / `+`), and scroll-position preservation across rebuilds.
+- **Auto-Build on Save**: Hooks Orca's `editor.save.before` event and watches `.tex` / `.bib` / `.sty` / `.cls` files so changes recompile automatically.
+- **Bidirectional SyncTeX**:
+  - **TeX → PDF**: `⌘+Click` (or `Ctrl+Click`) in the code editor, or click **Sync**, to jump to and highlight the corresponding location in the PDF.
+  - **PDF → TeX**: `⌘+Click` (or **Double-Click**) anywhere in the PDF to jump directly to the matching source file and line.
+- **Build Diagnostics**: Parses LaTeX errors and warnings into a collapsible log drawer.
+
+## Requirements
+
+A local TeX distribution available on your `PATH` (e.g., [MacTeX](https://www.tug.org/mactex/) or [TeX Live](https://www.tug.org/texlive/)):
+
+- `latexmk` (default compiler; `pdflatex`, `xelatex`, and `lualatex` are also selectable in Settings)
+- `synctex` (included with MacTeX / TeX Live) for bidirectional SyncTeX
+- `pdfinfo` (optional, for fast initial page metadata)
+
+## Install
+
+```bash
+orca plugin install kihongChoi/orca-tex-preview
+```
+
+Because this plugin runs a local Node.js worker to invoke your TeX compiler and read workspace files, Orca will display the requested permissions and ask for your explicit approval before enabling it.
+
+## Settings
+
+Open **Settings → Plugins → LaTeX Preview** in Orca:
+
+- **LaTeX Compiler**: `latexmk` (default), `pdflatex`, `xelatex`, or `lualatex`
+- **Auto-build on save**: Enable or disable automatic recompilation when `.tex` / `.bib` files change
+
+## License
+
+MIT — see [LICENSE](./LICENSE). Includes bundled [PDF.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist` v4.10.38) licensed under the Apache License 2.0.

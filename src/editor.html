@@ -1,0 +1,998 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LaTeX Studio</title>
+  <style>
+    :root {
+      --bg: #131418;
+      --surface: #1b1d24;
+      --surface-2: #252833;
+      --fg: #e8eaf0;
+      --muted: #a6adbb;
+      --border: rgba(255, 255, 255, 0.12);
+      --accent: #5b8cff;
+      --accent-fg: #ffffff;
+      --danger: #f87171;
+      --warn: #fbbf24;
+      --ok: #34d399;
+      --canvas-bg: #1c1e24;
+      --editor-bg: #14161b;
+      --gutter-bg: #17191f;
+      --active-line: rgba(91, 140, 255, 0.08);
+      --radius: 6px;
+
+      /* LaTeX syntax palette (dark) */
+      --syn-comment: #6c788a;
+      --syn-env: #c084fc;
+      --syn-env-name: #fbbf24;
+      --syn-section: #38bdf8;
+      --syn-cmd: #7aa2f7;
+      --syn-math: #f59e0b;
+      --syn-bracket: #94a3b8;
+      --syn-special: #f472b6;
+      --syn-ref: #34d399;
+    }
+
+    html.light {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #eef0f4;
+      --fg: #181a20;
+      --muted: #525866;
+      --border: rgba(0, 0, 0, 0.12);
+      --canvas-bg: #e5e7ec;
+      --editor-bg: #ffffff;
+      --gutter-bg: #f5f6f8;
+      --active-line: rgba(59, 130, 246, 0.07);
+
+      /* LaTeX syntax palette (light) */
+      --syn-comment: #7c8594;
+      --syn-env: #9333ea;
+      --syn-env-name: #b45309;
+      --syn-section: #0284c7;
+      --syn-cmd: #2563eb;
+      --syn-math: #c2410c;
+      --syn-bracket: #64748b;
+      --syn-special: #db2777;
+      --syn-ref: #059669;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+    }
+
+    .studio {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+    }
+
+    /* Clean grouped toolbar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      min-height: 40px;
+      overflow-x: auto;
+    }
+
+    .group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1px;
+      flex-shrink: 0;
+    }
+
+    .seg button {
+      height: 24px;
+      border: none;
+      background: transparent;
+      border-radius: 4px;
+      padding: 0 7px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .seg button:hover:not(:disabled) {
+      color: var(--fg);
+      background: rgba(128, 128, 128, 0.14);
+      filter: none;
+    }
+    .seg button.active {
+      background: var(--surface);
+      color: var(--fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+    }
+
+    .sep {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      margin: 0 2px;
+      flex-shrink: 0;
+    }
+
+    button {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--fg);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+    button svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    button:hover:not(:disabled) { filter: brightness(1.1); }
+    button:disabled { opacity: 0.4; cursor: default; }
+    button.primary {
+      background: var(--accent);
+      border-color: transparent;
+      color: var(--accent-fg);
+      padding: 0 11px;
+    }
+    button.ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted);
+      padding: 0 7px;
+    }
+    button.ghost:hover:not(:disabled) {
+      background: var(--surface-2);
+      color: var(--fg);
+      filter: none;
+    }
+    button.ghost.active {
+      background: var(--surface-2);
+      color: var(--accent);
+    }
+
+    .spacer { flex: 1; min-width: 8px; }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .page-pill {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    .status-dot.building { background: var(--accent); animation: pulse 1s infinite ease-in-out; }
+    .status-dot.ok { background: var(--ok); }
+    .status-dot.error { background: var(--danger); }
+    @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+    .split {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      width: 100%;
+    }
+
+    .code-pane {
+      width: 48%;
+      min-width: 240px;
+      display: flex;
+      flex-direction: column;
+      background: var(--editor-bg);
+      position: relative;
+    }
+
+    .editor-wrap {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .gutter {
+      width: 48px;
+      padding: 12px 8px 12px 4px;
+      background: var(--gutter-bg);
+      border-right: 1px solid var(--border);
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 12.5px;
+      line-height: 20px;
+      text-align: right;
+      user-select: none;
+      overflow: hidden;
+      flex-shrink: 0;
+      white-space: pre;
+    }
+
+    .code-stage {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background: var(--editor-bg);
+    }
+
+    .active-line-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 20px;
+      background: var(--active-line);
+      pointer-events: none;
+      z-index: 0;
+      transform: translateY(12px);
+    }
+
+    pre.code-highlight,
+    textarea.code-input {
+      position: absolute;
+      inset: 0;
+      margin: 0;
+      padding: 12px 14px;
+      border: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 12.5px;
+      line-height: 20px;
+      tab-size: 2;
+      white-space: pre;
+      overflow: auto;
+      word-wrap: normal;
+      letter-spacing: 0;
+    }
+
+    pre.code-highlight {
+      z-index: 1;
+      pointer-events: none;
+      color: var(--fg);
+      background: transparent;
+      overflow: hidden;
+    }
+
+    textarea.code-input {
+      z-index: 2;
+      outline: none;
+      resize: none;
+      background: transparent;
+      color: transparent;
+      caret-color: var(--fg);
+      -webkit-text-fill-color: transparent;
+    }
+
+    textarea.code-input::selection {
+      background: rgba(91, 140, 255, 0.35);
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* LaTeX syntax token styles */
+    .tok-comment { color: var(--syn-comment); font-style: italic; }
+    .tok-env { color: var(--syn-env); font-weight: 600; }
+    .tok-env-name { color: var(--syn-env-name); }
+    .tok-section { color: var(--syn-section); font-weight: 600; }
+    .tok-cmd { color: var(--syn-cmd); }
+    .tok-ref { color: var(--syn-ref); }
+    .tok-math { color: var(--syn-math); }
+    .tok-bracket { color: var(--syn-bracket); }
+    .tok-special { color: var(--syn-special); font-weight: 600; }
+
+    .code-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 3px 10px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .divider {
+      width: 5px;
+      cursor: col-resize;
+      background: var(--border);
+      flex-shrink: 0;
+      transition: background 0.12s;
+    }
+    .divider:hover, .divider.dragging { background: var(--accent); }
+
+    .pdf-pane {
+      flex: 1;
+      min-width: 260px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .viewer {
+      flex: 1;
+      overflow: auto;
+      background: var(--canvas-bg);
+      padding: 14px 12px 28px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      position: relative;
+    }
+
+    .viewer.two-up {
+      display: grid;
+      grid-template-columns: repeat(2, auto);
+      justify-content: center;
+      align-content: start;
+      gap: 14px;
+    }
+
+    .page-card {
+      position: relative;
+      background: #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+      border-radius: 2px;
+      overflow: hidden;
+      flex-shrink: 0;
+      user-select: text;
+    }
+    .pdf-canvas { display: block; position: relative; z-index: 1; }
+    .textLayer {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      line-height: 1;
+      z-index: 2;
+      opacity: 0.25;
+      text-size-adjust: none;
+      transform-origin: 0 0;
+    }
+    .textLayer :is(span, br) {
+      color: transparent;
+      position: absolute;
+      white-space: pre;
+      cursor: text;
+      transform-origin: 0% 0%;
+    }
+    .textLayer ::selection { background: rgba(91, 140, 255, 0.65); }
+
+    .synctex-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+    .synctex-highlight {
+      position: absolute;
+      background: rgba(251, 191, 36, 0.38);
+      border: 1.5px solid rgba(245, 158, 11, 0.95);
+      border-radius: 3px;
+      animation: synctexFade 2s ease-out forwards;
+    }
+    .sync-click-dot {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      margin-left: -9px;
+      margin-top: -9px;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      background: rgba(91, 140, 255, 0.25);
+      animation: syncRipple 0.65s ease-out forwards;
+    }
+    @keyframes synctexFade { 0% { opacity: 1; } 70% { opacity: 0.85; } 100% { opacity: 0; } }
+    @keyframes syncRipple { 0% { transform: scale(0.5); opacity: 1; } 100% { transform: scale(2.0); opacity: 0; } }
+
+    .page-num-tag {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.55);
+      color: #fff;
+      font-size: 10px;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .log-drawer {
+      display: none;
+      max-height: 28%;
+      overflow: auto;
+      padding: 8px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+    .log-drawer.open { display: block; }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: var(--muted);
+      max-width: 260px;
+    }
+  </style>
+</head>
+<body>
+  <div class="studio">
+    <div class="topbar">
+      <div class="group">
+        <button id="buildBtn" class="primary" title="Save & Compile (⌘S)">
+          <svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+          Build
+        </button>
+        <button id="syncToPdfBtn" title="Jump PDF to cursor line (or ⌘+Click in code)">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 5 7 7-7 7"/></svg>
+          Sync
+        </button>
+      </div>
+
+      <span class="sep"></span>
+      <span id="statusText" class="status-pill"><span class="status-dot"></span>Loading…</span>
+      <span class="spacer"></span>
+
+      <div class="seg" title="Page layout">
+        <button id="singlePageBtn" class="active" title="Single page view">
+          <svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="1.5"/></svg>
+          1P
+        </button>
+        <button id="twoPageBtn" title="Two-page side-by-side view">
+          <svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="8.5" height="16" rx="1.5"/><rect x="13" y="4" width="8.5" height="16" rx="1.5"/></svg>
+          2P
+        </button>
+      </div>
+
+      <div class="seg" title="Zoom">
+        <button id="zoomOutBtn" title="Zoom out">−</button>
+        <button id="zoomFitBtn" title="Fit width"><span id="zoomLabel">Fit</span></button>
+        <button id="zoomInBtn" title="Zoom in">+</button>
+      </div>
+
+      <span id="pageIndicator" class="page-pill">—</span>
+      <span class="sep"></span>
+
+      <div class="group">
+        <button id="logBtn" class="ghost" title="Toggle build log">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          Log
+        </button>
+        <button id="openPdfBtn" class="ghost" title="Open PDF in Preview" disabled>
+          <svg viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="logDrawer" class="log-drawer"></div>
+
+    <div class="split" id="splitRoot">
+      <div class="code-pane" id="codePane">
+        <div class="editor-wrap">
+          <div class="gutter" id="gutter">1</div>
+          <div class="code-stage">
+            <div class="active-line-bar" id="activeLineBar"></div>
+            <pre id="codeHighlight" class="code-highlight" aria-hidden="true"></pre>
+            <textarea id="codeInput" class="code-input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+          </div>
+        </div>
+        <div class="code-footer">
+          <span id="cursorPos">Ln 1, Col 1</span>
+          <span>⌘S Build · ⌘Click / DblClick ↔ SyncTeX</span>
+        </div>
+      </div>
+
+      <div class="divider" id="divider"></div>
+
+      <div class="pdf-pane">
+        <div id="viewer" class="viewer">
+          <div class="empty-state">Loading PDF…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { PdfJsViewer } from './pdf-viewer.js'
+
+    const $ = (id) => document.getElementById(id)
+    const buildBtn = $('buildBtn')
+    const syncToPdfBtn = $('syncToPdfBtn')
+    const statusText = $('statusText')
+    const singlePageBtn = $('singlePageBtn')
+    const twoPageBtn = $('twoPageBtn')
+    const zoomOutBtn = $('zoomOutBtn')
+    const zoomInBtn = $('zoomInBtn')
+    const zoomFitBtn = $('zoomFitBtn')
+    const zoomLabel = $('zoomLabel')
+    const pageIndicator = $('pageIndicator')
+    const logBtn = $('logBtn')
+    const openPdfBtn = $('openPdfBtn')
+    const logDrawer = $('logDrawer')
+    const codePane = $('codePane')
+    const divider = $('divider')
+    const splitRoot = $('splitRoot')
+    const gutter = $('gutter')
+    const activeLineBar = $('activeLineBar')
+    const codeHighlight = $('codeHighlight')
+    const codeInput = $('codeInput')
+    const cursorPos = $('cursorPos')
+    const viewerEl = $('viewer')
+
+    let session = null
+    let currentFilePath = null
+    let rootTexPath = null
+    let currentPdf = null
+    let building = false
+    let saveBuildTimer = null
+
+    const SECTION_CMDS = new Set([
+      'part', 'chapter', 'section', 'subsection', 'subsubsection',
+      'paragraph', 'subparagraph', 'title', 'author', 'caption', 'documentclass'
+    ])
+    const REF_CMDS = new Set([
+      'ref', 'eqref', 'pageref', 'autoref', 'cref', 'Cref',
+      'label', 'cite', 'citep', 'citet', 'citeauthor', 'citeyear',
+      'input', 'include', 'includegraphics', 'bibliography', 'bibliographystyle', 'usepackage'
+    ])
+
+    function escHtml(s) {
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    }
+
+    function highlightLatexLine(line) {
+      let out = ''
+      let i = 0
+      const len = line.length
+      let inMath = false
+
+      while (i < len) {
+        const ch = line[i]
+
+        // Comment (% not escaped)
+        if (ch === '%') {
+          out += '<span class="tok-comment">' + escHtml(line.slice(i)) + '</span>'
+          break
+        }
+
+        // Math mode $...$ or $$...$$
+        if (ch === '$') {
+          const isDouble = line[i + 1] === '$'
+          const delim = isDouble ? '$$' : '$'
+          const closeIdx = line.indexOf(delim, i + delim.length)
+          if (closeIdx !== -1) {
+            const seg = line.slice(i, closeIdx + delim.length)
+            out += '<span class="tok-math">' + escHtml(seg) + '</span>'
+            i = closeIdx + delim.length
+            continue
+          } else {
+            inMath = !inMath
+            out += '<span class="tok-math">' + delim + '</span>'
+            i += delim.length
+            continue
+          }
+        }
+
+        // Backslash commands
+        if (ch === '\\') {
+          if (line[i + 1] === '\\') {
+            out += '<span class="tok-special">\\\\</span>'
+            i += 2
+            continue
+          }
+          const m = line.slice(i).match(/^\\([a-zA-Z@]+)\*?/)
+          if (m) {
+            const full = m[0]
+            const name = m[1]
+            if (name === 'begin' || name === 'end') {
+              const envM = line.slice(i + full.length).match(/^\{([^}]*)\}/)
+              out += '<span class="tok-env">' + escHtml(full) + '</span>'
+              i += full.length
+              if (envM) {
+                out +=
+                  '<span class="tok-bracket">{</span>' +
+                  '<span class="tok-env-name">' + escHtml(envM[1]) + '</span>' +
+                  '<span class="tok-bracket">}</span>'
+                i += envM[0].length
+              }
+              continue
+            }
+            const cls = SECTION_CMDS.has(name)
+              ? 'tok-section'
+              : REF_CMDS.has(name)
+                ? 'tok-ref'
+                : 'tok-cmd'
+            out += '<span class="' + cls + '">' + escHtml(full) + '</span>'
+            i += full.length
+            continue
+          }
+          // Escaped single char like \%, \_, \{, \,
+          if (i + 1 < len) {
+            out += '<span class="tok-cmd">' + escHtml(line.slice(i, i + 2)) + '</span>'
+            i += 2
+            continue
+          }
+        }
+
+        // Brackets & special alignment/nbsp chars
+        if (ch === '{' || ch === '}' || ch === '[' || ch === ']') {
+          out += '<span class="tok-bracket">' + ch + '</span>'
+          i++
+          continue
+        }
+        if (ch === '&' || ch === '~') {
+          out += '<span class="tok-special">' + escHtml(ch) + '</span>'
+          i++
+          continue
+        }
+
+        // Plain text batch
+        let j = i + 1
+        while (j < len && !'%$\\{}[]&~'.includes(line[j])) j++
+        const chunk = escHtml(line.slice(i, j))
+        out += inMath ? '<span class="tok-math">' + chunk + '</span>' : chunk
+        i = j
+      }
+
+      return out
+    }
+
+    function renderHighlight() {
+      const text = codeInput.value
+      const lines = text.split('\n')
+      let gutterOut = ''
+      const htmlLines = new Array(lines.length)
+      for (let i = 0; i < lines.length; i++) {
+        gutterOut += (i + 1) + '\n'
+        htmlLines[i] = highlightLatexLine(lines[i])
+      }
+      gutter.textContent = gutterOut
+      // Trailing newline ensures last empty line keeps height aligned with textarea
+      codeHighlight.innerHTML = htmlLines.join('\n') + '\n'
+    }
+
+    function setStatus(kind, msg) {
+      statusText.innerHTML = ''
+      const dot = document.createElement('span')
+      dot.className = 'status-dot' + (kind ? ' ' + kind : '')
+      statusText.appendChild(dot)
+      statusText.appendChild(document.createTextNode(msg))
+    }
+
+    function getCursorLineCol() {
+      const pos = codeInput.selectionStart || 0
+      const before = codeInput.value.slice(0, pos)
+      const lines = before.split('\n')
+      return { line: lines.length, col: lines[lines.length - 1].length + 1 }
+    }
+
+    function updateCursorIndicator() {
+      const { line, col } = getCursorLineCol()
+      cursorPos.textContent = `Ln ${line}, Col ${col}`
+      const y = 12 + (line - 1) * 20 - codeInput.scrollTop
+      activeLineBar.style.transform = `translateY(${y}px)`
+    }
+
+    function syncEditorScroll() {
+      gutter.scrollTop = codeInput.scrollTop
+      codeHighlight.scrollTop = codeInput.scrollTop
+      codeHighlight.scrollLeft = codeInput.scrollLeft
+      updateCursorIndicator()
+    }
+
+    function jumpEditorToLine(targetLine) {
+      const lines = codeInput.value.split('\n')
+      const clamped = Math.max(1, Math.min(targetLine, lines.length))
+      let offset = 0
+      for (let i = 0; i < clamped - 1; i++) {
+        offset += lines[i].length + 1
+      }
+      const lineLen = lines[clamped - 1].length
+      codeInput.focus()
+      codeInput.setSelectionRange(offset, offset + lineLen)
+
+      const targetScroll = (clamped - 1) * 20 - codeInput.clientHeight * 0.35
+      codeInput.scrollTop = Math.max(0, targetScroll)
+      syncEditorScroll()
+    }
+
+    const pdfViewer = new PdfJsViewer(viewerEl, {
+      onPageChange: (cur, total) => {
+        pageIndicator.textContent = cur && total ? `${cur} / ${total}` : '—'
+      },
+      onInverseSync: async ({ page, x, y }) => {
+        if (!currentPdf) return
+        const res = await window.orca.plugin.request('tex.synctexInverse', {
+          pdfPath: currentPdf.pdfPath,
+          page,
+          x,
+          y,
+          openInOrca: false
+        })
+        if (!res.hit) {
+          setStatus('', 'SyncTeX: no match (rebuild first)')
+          return
+        }
+        if (currentFilePath && res.hit.filePath === currentFilePath) {
+          jumpEditorToLine(res.hit.line)
+          setStatus('ok', `Line ${res.hit.line}`)
+        } else {
+          await window.orca.plugin.request('tex.synctexInverse', {
+            pdfPath: currentPdf.pdfPath,
+            page,
+            x,
+            y,
+            openInOrca: true
+          })
+          setStatus('ok', `${res.hit.relPath}:${res.hit.line}`)
+        }
+      }
+    })
+
+    async function forwardSync() {
+      const texForSync = currentFilePath || rootTexPath
+      if (!texForSync || !currentPdf) return
+      const { line, col } = getCursorLineCol()
+      const res = await window.orca.plugin.request('tex.synctexForward', {
+        texPath: texForSync,
+        line,
+        column: col,
+        pdfPath: currentPdf.pdfPath
+      })
+      if (res.hit) {
+        pdfViewer.highlightLocation(res.hit)
+        setStatus('ok', `Ln ${line} → p.${res.hit.page}`)
+      } else {
+        setStatus('', `No SyncTeX hit for Ln ${line}`)
+      }
+    }
+
+    async function loadPdf(pdf, preserveScroll) {
+      currentPdf = pdf
+      openPdfBtn.disabled = !pdf
+      await pdfViewer.load(pdf, preserveScroll)
+    }
+
+    async function runBuild() {
+      if (!rootTexPath || building) return
+      building = true
+      buildBtn.disabled = true
+      setStatus('building', 'Compiling…')
+      try {
+        if (session) await session.flush()
+        const res = await window.orca.plugin.request('tex.build', { path: rootTexPath })
+        await applyBuildResult(res)
+      } catch (err) {
+        building = false
+        buildBtn.disabled = false
+        setStatus('error', 'Build failed')
+      }
+    }
+
+    async function applyBuildResult(build) {
+      building = false
+      buildBtn.disabled = false
+      logDrawer.textContent = build.logTail || '(empty log)'
+      const secs = (build.durationMs / 1000).toFixed(1)
+      if (build.ok && build.pdf) {
+        setStatus('ok', `${secs}s · ${build.pdf.pages}p`)
+        await loadPdf(build.pdf, true)
+      } else {
+        setStatus('error', `Failed (${secs}s)`)
+        if (build.pdf) await loadPdf(build.pdf, true)
+        logDrawer.classList.add('open')
+        logBtn.classList.add('active')
+      }
+    }
+
+    // --- Editor interactions ---
+    codeInput.addEventListener('scroll', syncEditorScroll)
+
+    codeInput.addEventListener('input', () => {
+      renderHighlight()
+      updateCursorIndicator()
+      if (session) session.change(codeInput.value)
+    })
+
+    codeInput.addEventListener('click', (ev) => {
+      updateCursorIndicator()
+      if (ev.metaKey || ev.ctrlKey) {
+        ev.preventDefault()
+        void forwardSync()
+      }
+    })
+
+    codeInput.addEventListener('keyup', updateCursorIndicator)
+
+    codeInput.addEventListener('keydown', async (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') {
+        ev.preventDefault()
+        if (session) await session.flush()
+        if (saveBuildTimer) clearTimeout(saveBuildTimer)
+        saveBuildTimer = setTimeout(() => void runBuild(), 120)
+      }
+    })
+
+    // Draggable split divider
+    let dragging = false
+    divider.addEventListener('mousedown', (ev) => {
+      dragging = true
+      divider.classList.add('dragging')
+      ev.preventDefault()
+    })
+    window.addEventListener('mousemove', (ev) => {
+      if (!dragging) return
+      const rect = splitRoot.getBoundingClientRect()
+      const pct = Math.max(20, Math.min(80, ((ev.clientX - rect.left) / rect.width) * 100))
+      codePane.style.width = pct + '%'
+    })
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return
+      dragging = false
+      divider.classList.remove('dragging')
+      if (pdfViewer.zoomMode === 'fit') pdfViewer.relayoutPages()
+    })
+
+    // Toolbar buttons
+    buildBtn.addEventListener('click', () => void runBuild())
+    syncToPdfBtn.addEventListener('click', () => void forwardSync())
+
+    singlePageBtn.addEventListener('click', () => {
+      pdfViewer.setViewMode('single')
+      singlePageBtn.classList.add('active')
+      twoPageBtn.classList.remove('active')
+    })
+    twoPageBtn.addEventListener('click', () => {
+      pdfViewer.setViewMode('two-up')
+      twoPageBtn.classList.add('active')
+      singlePageBtn.classList.remove('active')
+    })
+
+    zoomInBtn.addEventListener('click', () => {
+      pdfViewer.zoomIn()
+      zoomLabel.textContent = pdfViewer.getZoomLabel()
+    })
+    zoomOutBtn.addEventListener('click', () => {
+      pdfViewer.zoomOut()
+      zoomLabel.textContent = pdfViewer.getZoomLabel()
+    })
+    zoomFitBtn.addEventListener('click', () => {
+      pdfViewer.zoomFit()
+      zoomLabel.textContent = pdfViewer.getZoomLabel()
+    })
+    logBtn.addEventListener('click', () => {
+      const open = logDrawer.classList.toggle('open')
+      logBtn.classList.toggle('active', open)
+    })
+    openPdfBtn.addEventListener('click', async () => {
+      if (!currentPdf) return
+      await window.orca.plugin.request('tex.openExternalPdf', { pdfPath: currentPdf.pdfPath })
+    })
+    window.addEventListener('resize', () => {
+      if (pdfViewer.zoomMode === 'fit') pdfViewer.relayoutPages()
+    })
+
+    // --- Bootstrap ---
+    async function bootstrap() {
+      if (!window.orca || !window.orca.document) {
+        setStatus('error', 'Document API unavailable')
+        return
+      }
+
+      session = await window.orca.document.session()
+      codeInput.value = session.value
+      codeInput.readOnly = session.readOnly
+      renderHighlight()
+      updateCursorIndicator()
+
+      session.onReplace((nextText) => {
+        const prevTop = codeInput.scrollTop
+        codeInput.value = nextText
+        renderHighlight()
+        codeInput.scrollTop = prevTop
+        syncEditorScroll()
+      })
+
+      const head = session.value.slice(0, 300)
+      const identified = await window.orca.plugin.request('tex.identifyFile', {
+        head,
+        length: session.value.length
+      })
+      currentFilePath = identified.filePath
+      rootTexPath = identified.rootPath
+
+      window.orca.plugin.on('tex.buildStarted', ({ path }) => {
+        if (path !== rootTexPath) return
+        building = true
+        buildBtn.disabled = true
+        setStatus('building', 'Recompiling…')
+      })
+
+      window.orca.plugin.on('tex.buildFinished', (build) => {
+        if (build.texPath !== rootTexPath) return
+        void applyBuildResult(build)
+      })
+
+      window.orca.plugin.on('tex.jumpToSource', (hit) => {
+        if (currentFilePath && hit.filePath === currentFilePath) {
+          jumpEditorToLine(hit.line)
+        }
+      })
+
+      if (rootTexPath) {
+        const sel = await window.orca.plugin.request('tex.select', { path: rootTexPath })
+        if (sel.existingPdf) {
+          await loadPdf(sel.existingPdf, false)
+          if (!sel.existingPdf.hasSynctex) {
+            setStatus('building', 'Generating SyncTeX…')
+            void runBuild()
+          } else {
+            setStatus('ok', `Ready · ${sel.existingPdf.pages}p`)
+          }
+        } else {
+          await loadPdf(null, false)
+          setStatus('', 'Press ⌘S or Build')
+        }
+      } else {
+        setStatus('', 'No root .tex found')
+      }
+    }
+
+    bootstrap()
+  </script>
+</body>
+</html>

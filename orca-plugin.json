@@ -1,0 +1,84 @@
+{
+  "manifestVersion": 2,
+  "id": "tex-preview",
+  "name": "LaTeX Preview",
+  "version": "0.2.0",
+  "description": "Live PDF.js preview, auto-build on save, and bidirectional SyncTeX for .tex files inside Orca.",
+  "author": {
+    "name": "Ki-Hong Choi",
+    "url": "https://github.com/kihongChoi"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/kihongChoi/orca-tex-preview",
+  "homepage": "https://github.com/kihongChoi/orca-tex-preview",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "tex-preview",
+        "title": "LaTeX Preview",
+        "icon": "file-text",
+        "entry": "src/panel.html",
+        "ui": "html"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "tex-studio",
+        "title": "LaTeX Studio",
+        "extensions": [".tex"],
+        "entry": "src/editor.html",
+        "priority": "default",
+        "contentKind": "text"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "editor.save.before",
+        "onError": "pass"
+      }
+    ],
+    "settings": [
+      {
+        "key": "compiler",
+        "title": "LaTeX Compiler",
+        "description": "Engine used to compile .tex files.",
+        "type": "string",
+        "default": "latexmk",
+        "enum": ["latexmk", "pdflatex", "xelatex", "lualatex"],
+        "enumLabels": ["latexmk (recommended)", "pdflatex", "xelatex", "lualatex"]
+      },
+      {
+        "key": "autoBuild",
+        "title": "Auto-build on save",
+        "description": "Automatically recompile when .tex or .bib files change.",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LaTeX Preview</title>
+  <style>
+    :root {
+      --bg: #131418;
+      --surface: #1b1d24;
+      --surface-2: #252833;
+      --fg: #e8eaf0;
+      --muted: #a6adbb;
+      --border: rgba(255, 255, 255, 0.12);
+      --accent: #5b8cff;
+      --accent-fg: #ffffff;
+      --danger: #f87171;
+      --warn: #fbbf24;
+      --ok: #34d399;
+      --canvas-bg: #1c1e24;
+      --radius: 6px;
+    }
+
+    html.light {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #eef0f4;
+      --fg: #181a20;
+      --muted: #525866;
+      --border: rgba(0, 0, 0, 0.12);
+      --canvas-bg: #e5e7ec;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    select.file-select {
+      flex: 1;
+      min-width: 0;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--fg);
+      font-size: 12px;
+      outline: none;
+      text-overflow: ellipsis;
+    }
+    select.file-select:focus { border-color: var(--accent); }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1px;
+      flex-shrink: 0;
+    }
+    .seg button {
+      height: 24px;
+      border: none;
+      background: transparent;
+      border-radius: 4px;
+      padding: 0 6px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .seg button:hover:not(:disabled) {
+      color: var(--fg);
+      background: rgba(128, 128, 128, 0.14);
+      filter: none;
+    }
+    .seg button.active {
+      background: var(--surface);
+      color: var(--fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+    }
+
+    button {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--fg);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 0.12s, color 0.12s;
+    }
+    button svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    button:hover:not(:disabled) { filter: brightness(1.1); }
+    button:disabled { opacity: 0.4; cursor: default; }
+    button.primary {
+      background: var(--accent);
+      border-color: transparent;
+      color: var(--accent-fg);
+      height: 28px;
+      padding: 0 10px;
+    }
+    button.icon-btn { width: 28px; height: 28px; padding: 0; }
+    button.ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted);
+      padding: 0 6px;
+    }
+    button.ghost:hover:not(:disabled) {
+      background: var(--surface-2);
+      color: var(--fg);
+      filter: none;
+    }
+    button.ghost.active { background: var(--surface-2); color: var(--accent); }
+
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+
+    .spacer { flex: 1; }
+
+    .page-indicator {
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      font-size: 11px;
+      padding: 0 2px;
+      white-space: nowrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .badge.err { background: rgba(248, 113, 113, 0.2); color: var(--danger); }
+    .badge.warn { background: rgba(251, 191, 36, 0.2); color: var(--warn); }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 10px;
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .status-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 6px;
+      background: var(--muted);
+    }
+    .status-dot.building { background: var(--accent); animation: pulse 1s infinite ease-in-out; }
+    .status-dot.ok { background: var(--ok); }
+    .status-dot.error { background: var(--danger); }
+
+    @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+    .log-drawer {
+      display: none;
+      flex-direction: column;
+      max-height: 36%;
+      min-height: 120px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .log-drawer.open { display: flex; }
+
+    .diag-list {
+      padding: 6px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 110px;
+      overflow-y: auto;
+      border-bottom: 1px solid var(--border);
+    }
+    .diag-item {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      padding: 3px 6px;
+      border-radius: 4px;
+      word-break: break-word;
+    }
+    .diag-item.error { background: rgba(248, 113, 113, 0.14); color: var(--danger); }
+    .diag-item.warning { background: rgba(251, 191, 36, 0.12); color: var(--warn); }
+
+    .log-raw {
+      flex: 1;
+      margin: 0;
+      padding: 8px 10px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      line-height: 1.45;
+      color: var(--muted);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .viewer {
+      flex: 1;
+      overflow: auto;
+      background: var(--canvas-bg);
+      padding: 14px 12px 28px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      position: relative;
+    }
+
+    .viewer.two-up {
+      display: grid;
+      grid-template-columns: repeat(2, auto);
+      justify-content: center;
+      align-content: start;
+      gap: 12px;
+    }
+
+    .page-card {
+      position: relative;
+      background: #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+      border-radius: 2px;
+      overflow: hidden;
+      flex-shrink: 0;
+      user-select: text;
+    }
+
+    .pdf-canvas { display: block; position: relative; z-index: 1; }
+
+    .textLayer {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      line-height: 1;
+      z-index: 2;
+      opacity: 0.25;
+      text-size-adjust: none;
+      forced-color-adjust: none;
+      transform-origin: 0 0;
+    }
+    .textLayer :is(span, br) {
+      color: transparent;
+      position: absolute;
+      white-space: pre;
+      cursor: text;
+      transform-origin: 0% 0%;
+    }
+    .textLayer ::selection { background: rgba(91, 140, 255, 0.65); }
+
+    .synctex-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+    .synctex-highlight {
+      position: absolute;
+      background: rgba(251, 191, 36, 0.35);
+      border: 1.5px solid rgba(245, 158, 11, 0.9);
+      border-radius: 3px;
+      animation: synctexFade 2s ease-out forwards;
+    }
+    .sync-click-dot {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      margin-left: -9px;
+      margin-top: -9px;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      background: rgba(91, 140, 255, 0.25);
+      animation: syncRipple 0.65s ease-out forwards;
+    }
+    @keyframes synctexFade { 0% { opacity: 1; } 70% { opacity: 0.85; } 100% { opacity: 0; } }
+    @keyframes syncRipple { 0% { transform: scale(0.5); opacity: 1; } 100% { transform: scale(2.0); opacity: 0; } }
+
+    .page-num-tag {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.55);
+      color: #fff;
+      font-size: 10px;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      max-width: 280px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .empty-state h3 { margin: 0; font-size: 13px; color: var(--fg); font-weight: 600; }
+    .empty-state p { margin: 0; font-size: 11.5px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="toolbar">
+      <div class="row">
+        <select id="fileSelect" class="file-select" title="Select .tex file"></select>
+        <button id="refreshBtn" class="icon-btn" title="Rescan .tex files">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+        <button id="buildBtn" class="primary" title="Compile selected .tex file">
+          <svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+          Build
+        </button>
+      </div>
+      <div class="row">
+        <label class="toggle" title="Auto-recompile on .tex / .bib save">
+          <input id="autoToggle" type="checkbox" checked />
+          Auto
+        </label>
+
+        <div class="seg" title="Page layout">
+          <button id="singlePageBtn" class="active" title="Single page view">1P</button>
+          <button id="twoPageBtn" title="Two-page side-by-side view">2P</button>
+        </div>
+
+        <div class="seg" title="Zoom">
+          <button id="zoomOutBtn" title="Zoom out">−</button>
+          <button id="zoomFitBtn" title="Fit width"><span id="zoomLabel">Fit</span></button>
+          <button id="zoomInBtn" title="Zoom in">+</button>
+        </div>
+
+        <span class="spacer"></span>
+        <span id="pageIndicator" class="page-indicator">—</span>
+        <button id="logBtn" class="ghost" title="Toggle build log">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span id="logBadge"></span>
+        </button>
+        <button id="openPdfBtn" class="ghost" title="Open PDF in Preview" disabled>
+          <svg viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span id="statusText"><span class="status-dot"></span>Initializing…</span>
+      <span id="syncHint" title="Double-click or Cmd+Click on PDF to jump to TeX source">⌘Click/DblClick → TeX</span>
+    </div>
+
+    <div id="logDrawer" class="log-drawer">
+      <div id="diagList" class="diag-list"></div>
+      <pre id="logRaw" class="log-raw"></pre>
+    </div>
+
+    <div id="viewer" class="viewer">
+      <div class="empty-state">
+        <h3>LaTeX Preview</h3>
+        <p>Scanning workspace for .tex files…</p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { PdfJsViewer } from './pdf-viewer.js'
+
+    const state = {
+      files: [],
+      selectedPath: null,
+      autoBuild: true,
+      compiler: 'latexmk',
+      pdf: null,
+      building: false,
+      logOpen: false
+    }
+
+    const $ = (id) => document.getElementById(id)
+    const fileSelect = $('fileSelect')
+    const refreshBtn = $('refreshBtn')
+    const buildBtn = $('buildBtn')
+    const autoToggle = $('autoToggle')
+    const singlePageBtn = $('singlePageBtn')
+    const twoPageBtn = $('twoPageBtn')
+    const zoomOutBtn = $('zoomOutBtn')
+    const zoomInBtn = $('zoomInBtn')
+    const zoomFitBtn = $('zoomFitBtn')
+    const zoomLabel = $('zoomLabel')
+    const pageIndicator = $('pageIndicator')
+    const logBtn = $('logBtn')
+    const logBadge = $('logBadge')
+    const openPdfBtn = $('openPdfBtn')
+    const statusText = $('statusText')
+    const syncHint = $('syncHint')
+    const logDrawer = $('logDrawer')
+    const diagList = $('diagList')
+    const logRaw = $('logRaw')
+    const viewerEl = $('viewer')
+
+    function setStatus(kind, message) {
+      statusText.innerHTML = ''
+      const dot = document.createElement('span')
+      dot.className = 'status-dot' + (kind ? ' ' + kind : '')
+      statusText.appendChild(dot)
+      statusText.appendChild(document.createTextNode(message))
+    }
+
+    const pdfViewer = new PdfJsViewer(viewerEl, {
+      onPageChange: (cur, total) => {
+        pageIndicator.textContent = cur && total ? `${cur} / ${total}` : '—'
+      },
+      onInverseSync: async ({ page, x, y }) => {
+        if (!state.pdf) return
+        const res = await window.orca.plugin.request('tex.synctexInverse', {
+          pdfPath: state.pdf.pdfPath,
+          page,
+          x,
+          y,
+          openInOrca: true
+        })
+        if (res.hit) {
+          syncHint.textContent = `${res.hit.relPath}:${res.hit.line}`
+        } else {
+          syncHint.textContent = 'SyncTeX: rebuild first'
+        }
+      }
+    })
+
+    function populateFiles() {
+      fileSelect.innerHTML = ''
+      if (!state.files.length) {
+        const opt = document.createElement('option')
+        opt.value = ''
+        opt.textContent = 'No .tex files found'
+        fileSelect.appendChild(opt)
+        fileSelect.disabled = true
+        buildBtn.disabled = true
+        return
+      }
+      fileSelect.disabled = false
+      buildBtn.disabled = state.building
+      for (const f of state.files) {
+        const opt = document.createElement('option')
+        opt.value = f.absPath
+        opt.textContent = (f.isRoot ? '★ ' : '   ') + f.relPath
+        if (f.absPath === state.selectedPath) opt.selected = true
+        fileSelect.appendChild(opt)
+      }
+    }
+
+    function updateLogView(build) {
+      diagList.innerHTML = ''
+      logBadge.innerHTML = ''
+      if (!build) {
+        logRaw.textContent = 'No build output yet.'
+        return
+      }
+      const errors = build.diagnostics.filter((d) => d.level === 'error')
+      const warnings = build.diagnostics.filter((d) => d.level === 'warning')
+      if (errors.length > 0) {
+        const b = document.createElement('span')
+        b.className = 'badge err'
+        b.textContent = String(errors.length)
+        logBadge.appendChild(b)
+      } else if (warnings.length > 0) {
+        const b = document.createElement('span')
+        b.className = 'badge warn'
+        b.textContent = String(warnings.length)
+        logBadge.appendChild(b)
+      }
+      diagList.style.display = build.diagnostics.length ? 'flex' : 'none'
+      for (const d of build.diagnostics) {
+        const el = document.createElement('div')
+        el.className = 'diag-item ' + d.level
+        el.textContent = d.message
+        diagList.appendChild(el)
+      }
+      logRaw.textContent = build.logTail || '(empty log)'
+    }
+
+    async function loadPdf(pdf, preserveScroll) {
+      state.pdf = pdf
+      openPdfBtn.disabled = !pdf
+      try {
+        await pdfViewer.load(pdf, preserveScroll)
+      } catch (err) {
+        setStatus('error', 'PDF load failed: ' + String(err))
+      }
+    }
+
+    async function applyBuildResult(build) {
+      state.building = false
+      buildBtn.disabled = !state.selectedPath
+      updateLogView(build)
+
+      const secs = (build.durationMs / 1000).toFixed(1)
+      if (build.ok && build.pdf) {
+        setStatus('ok', `${secs}s · ${build.pdf.pages}p`)
+        await loadPdf(build.pdf, true)
+      } else {
+        const errCount = build.diagnostics.filter((d) => d.level === 'error').length
+        setStatus('error', `Failed (${secs}s)${errCount ? ' · ' + errCount + ' err' : ''}`)
+        if (build.pdf) await loadPdf(build.pdf, true)
+        state.logOpen = true
+        logDrawer.classList.add('open')
+        logBtn.classList.add('active')
+      }
+    }
+
+    async function triggerBuild() {
+      if (!state.selectedPath || state.building) return
+      state.building = true
+      buildBtn.disabled = true
+      setStatus('building', `Compiling (${state.compiler})…`)
+      try {
+        const res = await window.orca.plugin.request('tex.build', { path: state.selectedPath })
+        await applyBuildResult(res)
+      } catch (err) {
+        state.building = false
+        buildBtn.disabled = false
+        setStatus('error', 'Build failed')
+      }
+    }
+
+    fileSelect.addEventListener('change', async () => {
+      const next = fileSelect.value
+      if (!next) return
+      state.selectedPath = next
+      const res = await window.orca.plugin.request('tex.select', { path: next })
+      await loadPdf(res.existingPdf, false)
+      setStatus(res.existingPdf ? 'ok' : '', res.existingPdf ? `Loaded · ${res.existingPdf.pages}p` : 'Ready to build')
+    })
+
+    refreshBtn.addEventListener('click', async () => {
+      const res = await window.orca.plugin.request('tex.scan')
+      state.files = res.files
+      if (!state.files.some((f) => f.absPath === state.selectedPath)) {
+        state.selectedPath = state.files[0]?.absPath ?? null
+      }
+      populateFiles()
+    })
+
+    buildBtn.addEventListener('click', () => void triggerBuild())
+
+    autoToggle.addEventListener('change', async () => {
+      state.autoBuild = autoToggle.checked
+      await window.orca.plugin.request('tex.setAutoBuild', { enabled: state.autoBuild })
+    })
+
+    singlePageBtn.addEventListener('click', () => {
+      pdfViewer.setViewMode('single')
+      singlePageBtn.classList.add('active')
+      twoPageBtn.classList.remove('active')
+    })
+    twoPageBtn.addEventListener('click', () => {
+      pdfViewer.setViewMode('two-up')
+      twoPageBtn.classList.add('active')
+      singlePageBtn.classList.remove('active')
+    })
+
+    zoomInBtn.addEventListener('click', () => {
+      pdfViewer.zoomIn()
+      zoomLabel.textContent = pdfViewer.getZoomLabel()
+    })
+    zoomOutBtn.addEventListener('click', () => {
+      pdfViewer.zoomOut()
+      zoomLabel.textContent = pdfViewer.getZoomLabel()
+    })
+    zoomFitBtn.addEventListener('click', () => {
+      pdfViewer.zoomFit()
+      zoomLabel.textContent = pdfViewer.getZoomLabel()
+    })
+
+    logBtn.addEventListener('click', () => {
+      state.logOpen = !state.logOpen
+      logDrawer.classList.toggle('open', state.logOpen)
+      logBtn.classList.toggle('active', state.logOpen)
+    })
+
+    openPdfBtn.addEventListener('click', async () => {
+      if (!state.pdf) return
+      await window.orca.plugin.request('tex.openExternalPdf', { pdfPath: state.pdf.pdfPath })
+    })
+
+    window.addEventListener('resize', () => {
+      if (pdfViewer.zoomMode === 'fit') pdfViewer.relayoutPages()
+    })
+
+    async function bootstrap() {
+      if (!window.orca) {
+        setStatus('error', 'Orca bridge unavailable')
+        return
+      }
+
+      window.orca.plugin.on('tex.buildStarted', ({ path, trigger }) => {
+        if (path !== state.selectedPath) return
+        state.building = true
+        buildBtn.disabled = true
+        setStatus('building', trigger === 'manual' ? `Compiling…` : 'Saved — recompiling…')
+      })
+
+      window.orca.plugin.on('tex.buildFinished', (build) => {
+        if (build.texPath !== state.selectedPath) return
+        void applyBuildResult(build)
+      })
+
+      window.orca.plugin.on('tex.workspaceChanged', (payload) => {
+        state.files = payload.files
+        state.selectedPath = payload.selectedPath
+        populateFiles()
+        void loadPdf(payload.existingPdf, false)
+      })
+
+      try {
+        const init = await window.orca.plugin.request('tex.init')
+        state.files = init.files
+        state.selectedPath = init.selectedPath
+        state.autoBuild = init.autoBuild
+        state.compiler = init.compiler
+
+        autoToggle.checked = init.autoBuild
+        populateFiles()
+        zoomLabel.textContent = pdfViewer.getZoomLabel()
+
+        if (!init.tools.latexmk) {
+          setStatus('error', 'latexmk not found')
+        } else if (init.lastBuild) {
+          await applyBuildResult(init.lastBuild)
+        } else if (init.existingPdf) {
+          await loadPdf(init.existingPdf, false)
+          setStatus('ok', `Loaded · ${init.existingPdf.pages}p`)
+        } else {
+          await loadPdf(null, false)
+          setStatus('', init.selectedPath ? 'Ready — click Build' : 'No .tex files found')
+        }
+      } catch (err) {
+        setStatus('error', 'Init failed')
+      }
+    }
+
+    bootstrap()
+  </script>
+</body>
+</html>
