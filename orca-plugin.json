@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "tex-preview",
   "name": "LaTeX Preview",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Live PDF.js preview, auto-build on save, and bidirectional SyncTeX for .tex files inside Orca.",
   "author": {
     "name": "Ki-Hong Choi",
@@ -61,7 +61,7 @@
       {
         "key": "autoBuild",
         "title": "Auto-build on save",
-        "description": "Automatically recompile when .tex or .bib files change.",
+        "description": "Recompile after saving .tex or related LaTeX files in Orca.",
         "type": "boolean",
         "default": true
       }

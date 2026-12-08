@@ -7,7 +7,7 @@ Live **PDF.js** vector preview, automatic rebuild on save, LaTeX syntax highligh
 - **LaTeX Studio (Custom `.tex` Editor)**: Side-by-side `.tex` editor with syntax highlighting, active-line indicator, resizable split divider, and live vector PDF preview.
 - **Sidebar Preview Panel**: Dedicated `LaTeX Preview` sidebar panel for viewing and building any `.tex` file in the active workspace.
 - **Real Vector PDF.js Rendering**: Crisp HiDPI `<canvas>` rendering with selectable/copyable text, single-page (`1P`) and two-page side-by-side (`2P`) layouts, zoom (`−` / `Fit` / `+`), and scroll-position preservation across rebuilds.
-- **Auto-Build on Save**: Hooks Orca's `editor.save.before` event and watches `.tex` / `.bib` / `.sty` / `.cls` files so changes recompile automatically.
+- **Auto-Build on Save**: Recompiles after you save a `.tex`, `.bib`, `.sty`, `.cls`, or `.bst` file in Orca. Opening a `.tex` file loads any existing PDF preview.
 - **Bidirectional SyncTeX**:
   - **TeX → PDF**: `⌘+Click` (or `Ctrl+Click`) in the code editor, or click **Sync**, to jump to and highlight the corresponding location in the PDF.
   - **PDF → TeX**: `⌘+Click` (or **Double-Click**) anywhere in the PDF to jump directly to the matching source file and line.
@@ -34,7 +34,9 @@ Because this plugin runs a local Node.js worker to invoke your TeX compiler and 
 Open **Settings → Plugins → LaTeX Preview** in Orca:
 
 - **LaTeX Compiler**: `latexmk` (default), `pdflatex`, `xelatex`, or `lualatex`
-- **Auto-build on save**: Enable or disable automatic recompilation when `.tex` / `.bib` files change
+- **Auto-build on save**: Enable or disable recompilation from Orca's save hook.
+
+Builds write the PDF and auxiliary files such as `.aux`, `.log`, and `.synctex.gz` next to the source `.tex` file in the workspace. Builds disable TeX shell escape and skip latexmk startup files, including project `.latexmkrc` files.
 
 ## License
 

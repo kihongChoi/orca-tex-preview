@@ -16,6 +16,8 @@ import type {
 const STORAGE_SELECTED_PREFIX = 'selected:'
 const STORAGE_AUTOBUILD = 'autoBuild'
 const MAX_CHUNK_BYTES = 512 * 1024
+const MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
+const COMPILERS = new Set(['latexmk', 'pdflatex', 'xelatex', 'lualatex'])
 
 const EXTRA_PATHS = ['/Library/TeX/texbin', '/opt/homebrew/bin', '/usr/local/bin']
 const SKIP_DIRS = new Set([
@@ -36,29 +38,57 @@ const SKIP_DIRS = new Set([
   '.orca'
 ])
 
-const WATCH_EXTENSIONS = new Set(['.tex', '.bib', '.sty', '.cls', '.bst'])
+const SAVE_EXTENSIONS = new Set(['.tex', '.bib', '.sty', '.cls', '.bst'])
 
-function augmentedEnv(): NodeJS.ProcessEnv {
-  const current = process.env.PATH || ''
-  const parts = current.split(path.delimiter).filter(Boolean)
-  for (const extra of EXTRA_PATHS) {
-    if (!parts.includes(extra)) parts.unshift(extra)
-  }
-  return { ...process.env, PATH: parts.join(path.delimiter) }
+type WorkspaceLocation = {
+  id: string | null
+  name: string | null
+  rootPath: string | null
 }
 
-function hasBinary(name: string, env: NodeJS.ProcessEnv): boolean {
+function augmentedEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  const pathKey = process.platform === 'win32'
+    ? Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
+    : 'PATH'
+  const parts = (env[pathKey] ?? '').split(path.delimiter).filter((dir) => path.isAbsolute(dir))
+  delete env[pathKey]
+  if (process.platform === 'win32') {
+    env.NoDefaultCurrentDirectoryInExePath = '1'
+  } else {
+    for (const extra of EXTRA_PATHS) {
+      if (!parts.includes(extra)) parts.push(extra)
+    }
+  }
+  return { ...env, PATH: parts.join(path.delimiter) }
+}
+
+function findBinary(name: string, env: NodeJS.ProcessEnv): string | undefined {
+  const executable = process.platform === 'win32' ? `${name}.exe` : name
   const dirs = (env.PATH || '').split(path.delimiter).filter(Boolean)
   for (const dir of dirs) {
-    const candidate = path.join(dir, name)
+    const candidate = path.join(dir, executable)
     try {
       fs.accessSync(candidate, fs.constants.X_OK)
-      return true
+      if (fs.statSync(candidate).isFile()) return candidate
     } catch {
       // continue
     }
   }
-  return false
+}
+
+function captureOutput(stream: NodeJS.ReadableStream): () => Buffer {
+  let chunks: Buffer[] = []
+  let size = 0
+  stream.on('data', (chunk: Buffer) => {
+    chunks.push(chunk)
+    size += chunk.length
+    if (size > 2 * MAX_COMMAND_OUTPUT_BYTES) {
+      chunks = [Buffer.concat(chunks, size).subarray(-MAX_COMMAND_OUTPUT_BYTES)]
+      size = MAX_COMMAND_OUTPUT_BYTES
+    }
+  })
+  return () => Buffer.concat(chunks, size).subarray(-MAX_COMMAND_OUTPUT_BYTES)
 }
 
 function runCommand(
@@ -67,41 +97,82 @@ function runCommand(
   options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}
 ): Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, {
+    const env = options.env ?? augmentedEnv()
+    // Resolve before spawning so a workspace working directory cannot supply the executable.
+    const executable = path.isAbsolute(cmd) ? cmd : findBinary(cmd, env)
+    if (!executable) {
+      reject(new Error(`Executable not found on PATH: ${cmd}`))
+      return
+    }
+    const child = spawn(executable, args, {
       cwd: options.cwd,
-      env: options.env ?? augmentedEnv(),
+      env,
+      shell: false,
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    const outChunks: Buffer[] = []
-    const errChunks: Buffer[] = []
-    let timedOut = false
+    const stdout = captureOutput(child.stdout)
+    const stderr = captureOutput(child.stderr)
+    let killTimer: NodeJS.Timeout | undefined
+    const timeoutError = new Error(`Command timed out: ${cmd}`)
     const timer =
       options.timeoutMs && options.timeoutMs > 0
         ? setTimeout(() => {
-            timedOut = true
             child.kill('SIGTERM')
+            killTimer = setTimeout(() => {
+              child.kill('SIGKILL')
+              child.stdout.destroy()
+              child.stderr.destroy()
+              reject(timeoutError)
+            }, 1_000)
           }, options.timeoutMs)
-        : null
+        : undefined
 
-    child.stdout.on('data', (chunk: Buffer) => outChunks.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => errChunks.push(chunk))
     child.on('error', (err) => {
-      if (timer) clearTimeout(timer)
+      if (killTimer) return
+      clearTimeout(timer)
       reject(err)
     })
     child.on('close', (code) => {
-      if (timer) clearTimeout(timer)
-      if (timedOut) {
-        reject(new Error(`Command timed out: ${cmd}`))
+      clearTimeout(timer)
+      if (killTimer) {
+        clearTimeout(killTimer)
+        reject(timeoutError)
         return
       }
-      resolve({
-        code,
-        stdout: Buffer.concat(outChunks),
-        stderr: Buffer.concat(errChunks)
-      })
+      resolve({ code, stdout: stdout(), stderr: stderr() })
     })
   })
+}
+
+function isSafeTexBasename(basename: string): boolean {
+  return !/^[\\&-]|\p{Cc}/u.test(basename)
+}
+
+async function requireWorkspaceFile(workspacePath: string, target: string, extension: string) {
+  const requestedPath = path.resolve(workspacePath, target)
+  const hasExpectedName = (filename: string) =>
+    filename.toLowerCase().endsWith(extension) &&
+    (process.platform !== 'win32' || !filename.slice(path.parse(filename).root.length).includes(':')) &&
+    (extension !== '.tex' || isSafeTexBasename(path.basename(filename)))
+
+  if (!hasExpectedName(requestedPath)) throw new Error(`Invalid ${extension} filename.`)
+
+  const [root, canonicalPath] = await Promise.all([
+    fsp.realpath(workspacePath),
+    fsp.realpath(requestedPath)
+  ])
+  const relativePath = path.relative(root, canonicalPath)
+  if (
+    !relativePath || relativePath === '..' ||
+    relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)
+  ) {
+    throw new Error('File is outside the active workspace.')
+  }
+  if (!hasExpectedName(canonicalPath)) throw new Error(`Invalid ${extension} filename.`)
+
+  const stat = await fsp.stat(canonicalPath)
+  if (!stat.isFile()) throw new Error(`Expected a regular ${extension} file.`)
+  return { path: canonicalPath, relativePath, stat }
 }
 
 async function isRootTexFile(absPath: string): Promise<boolean> {
@@ -137,7 +208,7 @@ export async function scanTexFiles(rootDir: string, maxDepth = 5): Promise<TexFi
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name)) continue
         await walk(full, depth + 1)
-      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.tex')) {
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.tex') && isSafeTexBasename(entry.name)) {
         const relPath = path.relative(rootDir, full).split(path.sep).join('/')
         const isRoot = await isRootTexFile(full)
         results.push({ relPath, absPath: full, isRoot })
@@ -241,7 +312,8 @@ export function parseSynctexView(output: string): SynctexForwardHit | null {
 
 export function parseSynctexEdit(
   output: string,
-  workspacePath: string | null
+  workspacePath: string | null,
+  baseDir = process.cwd()
 ): SynctexInverseHit | null {
   const beginIdx = output.indexOf('SyncTeX result begin')
   if (beginIdx === -1) return null
@@ -251,7 +323,8 @@ export function parseSynctexEdit(
   if (!inputM || !lineM) return null
 
   const rawInput = inputM[1].trim()
-  const filePath = path.resolve(rawInput)
+  if (!rawInput) return null
+  const filePath = path.resolve(baseDir, rawInput)
   const line = Math.max(1, parseInt(lineM[1], 10))
   const relPath = workspacePath
     ? path.relative(workspacePath, filePath).split(path.sep).join('/')
@@ -259,20 +332,34 @@ export function parseSynctexEdit(
   return { filePath, relPath, line }
 }
 
-export async function inspectPdf(pdfPath: string): Promise<PdfInfo | null> {
-  let stat: fs.Stats
-  try {
-    stat = await fsp.stat(pdfPath)
-  } catch {
-    return null
+async function hasWorkspaceSynctex(workspacePath: string, pdfPath: string): Promise<boolean> {
+  const compressed = synctexPathForPdf(pdfPath)
+  let found = false
+  // SyncTeX can choose either sidecar when both are present.
+  for (const sidecar of [compressed, compressed.slice(0, -3)]) {
+    try {
+      await fsp.lstat(sidecar)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw err
+    }
+    await requireWorkspaceFile(workspacePath, sidecar, sidecar.endsWith('.gz') ? '.synctex.gz' : '.synctex')
+    found = true
   }
+  return found
+}
+
+async function inspectPdf(workspacePath: string, candidate: string): Promise<PdfInfo | null> {
+  const pdf = await requireWorkspaceFile(workspacePath, candidate, '.pdf').catch(() => null)
+  if (!pdf) return null
+  const { path: pdfPath, stat } = pdf
 
   let pages = 1
   let widthPts = 612
   let heightPts = 792
 
   try {
-    const res = await runCommand('pdfinfo', [pdfPath], { timeoutMs: 10_000 })
+    const res = await runCommand('pdfinfo', ['--', pdfPath], { timeoutMs: 10_000 })
     const text = res.stdout.toString('utf8')
     const pagesMatch = text.match(/^Pages:\s+(\d+)/m)
     if (pagesMatch) pages = Math.max(1, parseInt(pagesMatch[1], 10))
@@ -285,14 +372,6 @@ export async function inspectPdf(pdfPath: string): Promise<PdfInfo | null> {
     // pdfinfo unavailable; fall back to defaults
   }
 
-  let hasSynctex = false
-  try {
-    await fsp.access(synctexPathForPdf(pdfPath))
-    hasSynctex = true
-  } catch {
-    hasSynctex = false
-  }
-
   return {
     pdfPath,
     pages,
@@ -300,28 +379,40 @@ export async function inspectPdf(pdfPath: string): Promise<PdfInfo | null> {
     heightPts,
     mtimeMs: stat.mtimeMs,
     sizeBytes: stat.size,
-    hasSynctex
+    hasSynctex: await hasWorkspaceSynctex(workspacePath, pdfPath).catch(() => false)
   }
 }
 
-export default function activate(orca: OrcaWorkerApi): void {
+let disposeWorker: (() => void) | undefined
+
+export function deactivate(): void {
+  disposeWorker?.()
+  disposeWorker = undefined
+}
+
+export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const env = augmentedEnv()
+  const synctexEnv = { ...env }
+  for (const key of Object.keys(synctexEnv)) {
+    if (['SYNCTEX_EDITOR', 'SYNCTEX_VIEWER'].includes(key.toUpperCase())) delete synctexEnv[key]
+  }
 
   let activeWorkspaceId: string | null = null
   let activeWorkspacePath: string | null = null
   let activeWorkspaceName: string | null = null
   let selectedTexPath: string | null = null
   let lastBuild: BuildResult | null = null
-  let watcher: fs.FSWatcher | null = null
-  let watchTimer: NodeJS.Timeout | null = null
-  let buildingPath: string | null = null
-  let pendingRebuild = false
+  let saveTimer: NodeJS.Timeout | undefined
+  let building = false
+  let pendingSaveBuild: string | null = null
+  let stopped = false
 
-  async function resolveWorkspace(): Promise<{
-    id: string | null
-    name: string | null
-    rootPath: string | null
-  }> {
+  disposeWorker = () => {
+    stopped = true
+    cancelScheduledBuild()
+  }
+
+  async function resolveWorkspace(): Promise<WorkspaceLocation> {
     try {
       const [ctx, listRes] = await Promise.all([
         orca.host.call('workspace.readContext', undefined),
@@ -330,21 +421,19 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!ctx || !listRes?.workspaces?.length) {
         return { id: ctx?.workspaceId ?? null, name: ctx?.displayName ?? null, rootPath: null }
       }
-      const byId = ctx.workspaceId
-        ? listRes.workspaces.find((w) => w.id === ctx.workspaceId)
-        : undefined
-      const byMatch =
-        byId ??
-        listRes.workspaces.find(
-          (w) => w.name === ctx.displayName && (!ctx.branch || w.branch === ctx.branch)
-        ) ??
-        listRes.workspaces[0]
-
-      if (!byMatch) return { id: ctx.workspaceId ?? null, name: ctx.displayName, rootPath: null }
+      const matches = listRes.workspaces.filter((workspace) => ctx.workspaceId
+        ? workspace.id === ctx.workspaceId
+        : workspace.name === ctx.displayName && (!ctx.branch || workspace.branch === ctx.branch)
+      )
+      const workspace = matches.length === 1 ? matches[0] : undefined
+      const remote = workspace?.hostId && workspace.hostId !== 'local'
+      if (!workspace || remote || !path.isAbsolute(workspace.path)) {
+        return { id: ctx.workspaceId ?? null, name: ctx.displayName, rootPath: null }
+      }
       return {
-        id: byMatch.id,
-        name: byMatch.name || ctx.displayName,
-        rootPath: byMatch.path
+        id: workspace.id,
+        name: workspace.name || ctx.displayName,
+        rootPath: workspace.path
       }
     } catch (err) {
       orca.log(`resolveWorkspace failed: ${String(err)}`)
@@ -355,7 +444,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function getSettings(): Promise<{ compiler: string; autoBuild: boolean }> {
     const raw = await orca.settings.get()
     const storedAuto = await orca.storage.get(STORAGE_AUTOBUILD)
-    const compiler = typeof raw.compiler === 'string' ? raw.compiler : 'latexmk'
+    const compiler = typeof raw.compiler === 'string' && COMPILERS.has(raw.compiler)
+      ? raw.compiler
+      : 'latexmk'
     const autoBuild =
       typeof storedAuto === 'boolean'
         ? storedAuto
@@ -365,147 +456,115 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { compiler, autoBuild }
   }
 
-  function stopWatcher(): void {
-    if (watchTimer) {
-      clearTimeout(watchTimer)
-      watchTimer = null
-    }
-    if (watcher) {
-      try {
-        watcher.close()
-      } catch {
-        // ignore
-      }
-      watcher = null
-    }
+  function cancelScheduledBuild(): void {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    pendingSaveBuild = null
   }
 
-  function scheduleBuild(targetPath: string, trigger: 'watch' | 'save', delayMs: number): void {
-    if (watchTimer) clearTimeout(watchTimer)
-    watchTimer = setTimeout(() => {
-      watchTimer = null
-      void runBuild(targetPath, undefined, trigger)
-    }, delayMs)
+  function requireActiveWorkspace(): string {
+    if (stopped || !activeWorkspacePath) throw new Error('No active workspace.')
+    return activeWorkspacePath
   }
 
-  async function updateWatcher(): Promise<void> {
-    stopWatcher()
-    const { autoBuild } = await getSettings()
-    if (!autoBuild || !selectedTexPath) return
-
-    const watchDir = path.dirname(selectedTexPath)
-    const targetPath = selectedTexPath
-    try {
-      watcher = fs.watch(watchDir, { recursive: true }, (_eventType, filename) => {
-        if (!filename) return
-        const ext = path.extname(filename).toLowerCase()
-        if (!WATCH_EXTENSIONS.has(ext)) return
-        scheduleBuild(targetPath, 'watch', 450)
-      })
-    } catch (err) {
-      orca.log(`fs.watch failed on ${watchDir}: ${String(err)}`)
+  function checkWorkspace(workspacePath: string, workspaceId: string | null): void {
+    if (stopped || workspacePath !== activeWorkspacePath || workspaceId !== activeWorkspaceId) {
+      throw new Error('The active workspace changed.')
     }
   }
 
   async function runBuild(
     texPath: string,
     compilerOverride?: string,
-    trigger: 'manual' | 'watch' | 'save' = 'manual'
+    trigger: 'manual' | 'save' = 'manual'
   ): Promise<BuildResult> {
-    if (buildingPath === texPath) {
-      if (trigger !== 'manual') pendingRebuild = true
-      return (
-        lastBuild ?? {
-          ok: false,
-          texPath,
-          compiler: compilerOverride || 'latexmk',
-          durationMs: 0,
-          exitCode: null,
-          pdf: null,
-          diagnostics: [{ level: 'warning', message: 'Build already in progress.' }],
-          logTail: '',
-          builtAt: Date.now()
-        }
-      )
-    }
-
-    buildingPath = texPath
-    pendingRebuild = false
+    const workspacePath = requireActiveWorkspace()
+    const workspaceId = activeWorkspaceId
     const settings = await getSettings()
-    const compiler = compilerOverride || settings.compiler || 'latexmk'
-    const texDir = path.dirname(texPath)
-    const texBase = path.basename(texPath)
-    const pdfPath = pdfPathForTex(texPath)
+    const compiler = compilerOverride === undefined ? settings.compiler : compilerOverride
+    if (!COMPILERS.has(compiler)) throw new Error('Unsupported LaTeX compiler.')
+    if (trigger === 'save' && !settings.autoBuild) throw new Error('Auto-build is disabled.')
 
-    // Force latexmk once if .synctex.gz doesn't exist yet so SyncTeX always works
-    let needsSynctexForce = false
-    try {
-      await fsp.access(synctexPathForPdf(pdfPath))
-    } catch {
-      needsSynctexForce = true
+    const tex = await requireWorkspaceFile(workspacePath, texPath, '.tex')
+    const selectedPath = path.join(workspacePath, tex.relativePath)
+    const texDir = path.dirname(tex.path)
+    const texBase = path.basename(tex.path)
+    const pdfPath = pdfPathForTex(tex.path)
+    // latexmk constructs a shell command for its child processes using the basename.
+    const unsafeForLatexmk = /["`$%\\]/.test(texBase) || (process.platform === 'win32' && /[!^]/.test(texBase))
+    if (compiler === 'latexmk' && unsafeForLatexmk) {
+      throw new Error('Unsupported characters in the latexmk input filename.')
     }
 
-    orca.panels.post('tex.buildStarted', { path: texPath, trigger })
+    const force = compiler === 'latexmk' && !(await hasWorkspaceSynctex(workspacePath, pdfPath))
+    checkWorkspace(workspacePath, workspaceId)
+    if (building) {
+      if (trigger === 'save') pendingSaveBuild = selectedPath
+      const message = 'Build already in progress.'
+      return {
+        ok: false,
+        texPath: selectedPath,
+        compiler,
+        durationMs: 0,
+        exitCode: null,
+        pdf: null,
+        diagnostics: [{ level: 'warning', message }],
+        logTail: message,
+        builtAt: Date.now()
+      }
+    }
 
+    if (trigger === 'manual' || !selectedTexPath) selectedTexPath = selectedPath
+    building = true
     const start = Date.now()
-    let exitCode: number | null = null
-    let combinedLog = ''
-
     try {
-      const args =
-        compiler === 'latexmk'
-          ? [
-              '-cd',
-              '-pdf',
-              '-synctex=1',
-              '-interaction=nonstopmode',
-              '-file-line-error',
-              ...(needsSynctexForce ? ['-g'] : []),
-              texBase
-            ]
-          : ['-synctex=1', '-interaction=nonstopmode', '-file-line-error', texBase]
+      orca.panels.post('tex.buildStarted', { path: selectedPath, trigger })
+      const args = [
+        ...(compiler === 'latexmk' ? ['-norc', '-pdf', ...(force ? ['-g'] : [])] : []),
+        '-no-shell-escape',
+        '-no-parse-first-line',
+        '-synctex=1',
+        '-interaction=nonstopmode',
+        '-file-line-error',
+        // latexmk does not support --. Prefix the filename for every compiler.
+        `./${texBase}`
+      ]
 
-      const res = await runCommand(compiler, args, {
-        cwd: texDir,
-        env,
-        timeoutMs: 180_000
-      })
-      exitCode = res.code
-      combinedLog = `${res.stdout.toString('utf8')}\n${res.stderr.toString('utf8')}`
-    } catch (err) {
-      combinedLog = `Failed to run ${compiler}: ${err instanceof Error ? err.message : String(err)}`
-      exitCode = -1
+      let exitCode: number | null = -1
+      let combinedLog: string
+      try {
+        const res = await runCommand(compiler, args, { cwd: texDir, env, timeoutMs: 180_000 })
+        exitCode = res.code
+        combinedLog = `${res.stdout.toString('utf8')}\n${res.stderr.toString('utf8')}`
+      } catch (err) {
+        combinedLog = `Failed to run ${compiler}: ${err instanceof Error ? err.message : String(err)}`
+      }
+
+      checkWorkspace(workspacePath, workspaceId)
+      const pdf = await inspectPdf(workspacePath, pdfPath)
+      checkWorkspace(workspacePath, workspaceId)
+      const result: BuildResult = {
+        ok: exitCode === 0 && pdf !== null,
+        texPath: selectedPath,
+        compiler,
+        durationMs: Date.now() - start,
+        exitCode,
+        pdf,
+        diagnostics: parseLatexDiagnostics(combinedLog),
+        logTail: combinedLog.slice(-24_000),
+        builtAt: Date.now()
+      }
+      lastBuild = result
+      orca.panels.post('tex.buildFinished', result)
+      return result
     } finally {
-      buildingPath = null
+      building = false
+      if (pendingSaveBuild) {
+        const target = pendingSaveBuild
+        pendingSaveBuild = null
+        void runBuild(target, undefined, 'save').catch((err) => orca.log(`Save build skipped: ${String(err)}`))
+      }
     }
-
-    const durationMs = Date.now() - start
-    const pdf = await inspectPdf(pdfPath)
-    const diagnostics = parseLatexDiagnostics(combinedLog)
-    const ok = exitCode === 0 && pdf !== null
-    const logTail = combinedLog.length > 24_000 ? combinedLog.slice(-24_000) : combinedLog
-
-    const result: BuildResult = {
-      ok,
-      texPath,
-      compiler,
-      durationMs,
-      exitCode,
-      pdf,
-      diagnostics,
-      logTail,
-      builtAt: Date.now()
-    }
-
-    lastBuild = result
-    orca.panels.post('tex.buildFinished', result)
-
-    if (pendingRebuild) {
-      pendingRebuild = false
-      void runBuild(texPath, compilerOverride, 'watch')
-    }
-
-    return result
   }
 
   async function pickInitialSelection(
@@ -522,28 +581,45 @@ export default function activate(orca: OrcaWorkerApi): void {
     return files[0].absPath
   }
 
-  async function ensureInitialized(): Promise<TexFileEntry[]> {
-    const ws = await resolveWorkspace()
+  async function ensureInitialized(workspace?: WorkspaceLocation): Promise<TexFileEntry[]> {
+    const ws = workspace ?? await resolveWorkspace()
+    if (stopped) return []
+    if (activeWorkspaceId !== ws.id || activeWorkspacePath !== ws.rootPath) {
+      cancelScheduledBuild()
+      selectedTexPath = null
+      lastBuild = null
+    }
     activeWorkspaceId = ws.id
     activeWorkspaceName = ws.name
     activeWorkspacePath = ws.rootPath
     const files = ws.rootPath ? await scanTexFiles(ws.rootPath) : []
     if (!selectedTexPath || !files.some((f) => f.absPath === selectedTexPath)) {
-      selectedTexPath = await pickInitialSelection(ws.rootPath, files)
+      const initialPath = await pickInitialSelection(ws.rootPath, files)
+      if (!stopped && activeWorkspaceId === ws.id && activeWorkspacePath === ws.rootPath) {
+        selectedTexPath = initialPath
+      }
     }
-    await updateWatcher()
     return files
   }
 
-  // Restore workspace & file watcher immediately on worker startup (even after reload)
-  void ensureInitialized()
+  async function inspectSelectedPdf(): Promise<PdfInfo | null> {
+    const workspacePath = activeWorkspacePath
+    const workspaceId = activeWorkspaceId
+    if (!workspacePath || !selectedTexPath) return null
+    const tex = await requireWorkspaceFile(workspacePath, selectedTexPath, '.tex').catch(() => null)
+    if (!tex) return null
+    checkWorkspace(workspacePath, workspaceId)
+    const pdf = await inspectPdf(workspacePath, pdfPathForTex(tex.path))
+    checkWorkspace(workspacePath, workspaceId)
+    return pdf
+  }
 
   // --- Panel & Editor Request Handlers ---
 
   orca.panels.handle('tex.init', async (): Promise<InitState> => {
     const files = await ensureInitialized()
     const settings = await getSettings()
-    const existingPdf = selectedTexPath ? await inspectPdf(pdfPathForTex(selectedTexPath)) : null
+    const existingPdf = await inspectSelectedPdf()
 
     return {
       workspaceName: activeWorkspaceName,
@@ -555,66 +631,81 @@ export default function activate(orca: OrcaWorkerApi): void {
       lastBuild: lastBuild && lastBuild.texPath === selectedTexPath ? lastBuild : null,
       existingPdf,
       tools: {
-        latexmk: hasBinary('latexmk', env),
-        synctex: hasBinary('synctex', env)
+        latexmk: Boolean(findBinary('latexmk', env)),
+        synctex: Boolean(findBinary('synctex', env))
       }
     }
   })
 
   orca.panels.handle('tex.scan', async () => {
-    const ws = await resolveWorkspace()
-    activeWorkspaceId = ws.id
-    activeWorkspaceName = ws.name
-    activeWorkspacePath = ws.rootPath
-    const files = ws.rootPath ? await scanTexFiles(ws.rootPath) : []
+    const files = await ensureInitialized()
     return { workspaceName: activeWorkspaceName, workspacePath: activeWorkspacePath, files }
   })
 
   orca.panels.handle('tex.select', async ({ path: texPath }) => {
-    selectedTexPath = texPath
-    if (activeWorkspacePath) {
-      await orca.storage.set(`${STORAGE_SELECTED_PREFIX}${activeWorkspacePath}`, texPath)
-    }
-    await updateWatcher()
-    const existingPdf = await inspectPdf(pdfPathForTex(texPath))
-    return { selectedPath: texPath, existingPdf }
+    const workspacePath = requireActiveWorkspace()
+    const workspaceId = activeWorkspaceId
+    const tex = await requireWorkspaceFile(workspacePath, texPath, '.tex')
+    checkWorkspace(workspacePath, workspaceId)
+    const selectedPath = path.join(workspacePath, tex.relativePath)
+    selectedTexPath = selectedPath
+    await orca.storage.set(`${STORAGE_SELECTED_PREFIX}${workspacePath}`, selectedPath)
+    checkWorkspace(workspacePath, workspaceId)
+    const existingPdf = await inspectPdf(workspacePath, pdfPathForTex(tex.path))
+    checkWorkspace(workspacePath, workspaceId)
+    return { selectedPath, existingPdf }
   })
 
-  orca.panels.handle('tex.build', async ({ path: texPath, compiler }) => {
-    selectedTexPath = texPath
-    await updateWatcher()
-    return runBuild(texPath, compiler, 'manual')
-  })
+  orca.panels.handle('tex.build', ({ path: texPath, compiler }) => runBuild(texPath, compiler))
 
   orca.panels.handle('tex.readPdfChunk', async ({ pdfPath, offset, length }) => {
-    const stat = await fsp.stat(pdfPath)
-    const safeOffset = Math.max(0, Math.min(offset, stat.size))
-    const safeLen = Math.max(0, Math.min(length, MAX_CHUNK_BYTES, stat.size - safeOffset))
-    const buf = Buffer.alloc(safeLen)
-    if (safeLen > 0) {
-      const handle = await fsp.open(pdfPath, 'r')
-      try {
-        await handle.read(buf, 0, safeLen, safeOffset)
-      } finally {
-        await handle.close()
-      }
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)) {
+      throw new Error('Expected integer PDF chunk offset and length.')
     }
-    return {
-      chunkBase64: buf.toString('base64'),
-      totalBytes: stat.size,
-      mtimeMs: stat.mtimeMs,
-      offset: safeOffset
+    const workspacePath = requireActiveWorkspace()
+    const workspaceId = activeWorkspaceId
+    const pdf = await requireWorkspaceFile(workspacePath, pdfPath, '.pdf')
+    checkWorkspace(workspacePath, workspaceId)
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+    const handle = await fsp.open(pdf.path, flags)
+    try {
+      const stat = await handle.stat()
+      if (!stat.isFile() || stat.dev !== pdf.stat.dev || stat.ino !== pdf.stat.ino) {
+        throw new Error('PDF changed before it could be opened.')
+      }
+      const safeOffset = Math.max(0, Math.min(offset, stat.size))
+      const safeLen = Math.max(0, Math.min(length, MAX_CHUNK_BYTES, stat.size - safeOffset))
+      const buf = Buffer.alloc(safeLen)
+      const { bytesRead } = await handle.read(buf, 0, safeLen, safeOffset)
+      checkWorkspace(workspacePath, workspaceId)
+      return {
+        chunkBase64: buf.subarray(0, bytesRead).toString('base64'),
+        totalBytes: stat.size,
+        mtimeMs: stat.mtimeMs,
+        offset: safeOffset
+      }
+    } finally {
+      await handle.close()
     }
   })
 
   orca.panels.handle('tex.synctexForward', async ({ texPath, line, column, pdfPath }) => {
     const col = typeof column === 'number' ? Math.max(0, column) : 0
     try {
+      const workspacePath = requireActiveWorkspace()
+      const workspaceId = activeWorkspaceId
+      const [tex, pdf] = await Promise.all([
+        requireWorkspaceFile(workspacePath, texPath, '.tex'),
+        requireWorkspaceFile(workspacePath, pdfPath, '.pdf')
+      ])
+      if (!(await hasWorkspaceSynctex(workspacePath, pdf.path))) return { hit: null }
+      checkWorkspace(workspacePath, workspaceId)
       const res = await runCommand(
         'synctex',
-        ['view', '-i', `${Math.max(1, line)}:${col}:${texPath}`, '-o', pdfPath],
-        { env, timeoutMs: 5_000 }
+        ['view', '-i', `${Math.max(1, line)}:${col}:${tex.path}`, '-o', pdf.path],
+        { cwd: path.dirname(pdf.path), env: synctexEnv, timeoutMs: 5_000 }
       )
+      checkWorkspace(workspacePath, workspaceId)
       const hit = parseSynctexView(res.stdout.toString('utf8'))
       return { hit }
     } catch (err) {
@@ -625,23 +716,33 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('tex.synctexInverse', async ({ pdfPath, page, x, y, openInOrca }) => {
     try {
+      if (!Number.isSafeInteger(page) || page < 1 || !Number.isFinite(x) || !Number.isFinite(y)) return { hit: null }
+      const workspacePath = requireActiveWorkspace()
+      const workspaceId = activeWorkspaceId
+      const pdf = await requireWorkspaceFile(workspacePath, pdfPath, '.pdf')
+      if (!(await hasWorkspaceSynctex(workspacePath, pdf.path))) return { hit: null }
+      const cwd = path.dirname(pdf.path)
+      checkWorkspace(workspacePath, workspaceId)
       const res = await runCommand(
         'synctex',
-        ['edit', '-o', `${page}:${x.toFixed(2)}:${y.toFixed(2)}:${pdfPath}`],
-        { env, timeoutMs: 5_000 }
+        ['edit', '-o', `${page}:${x.toFixed(2)}:${y.toFixed(2)}:${pdf.path}`],
+        { cwd, env: synctexEnv, timeoutMs: 5_000 }
       )
-      const hit = parseSynctexEdit(res.stdout.toString('utf8'), activeWorkspacePath)
-      if (hit) {
-        orca.panels.post('tex.jumpToSource', hit)
-        if (openInOrca && activeWorkspaceId) {
-          try {
-            await orca.host.call('editor.open', {
-              workspaceId: activeWorkspaceId,
-              path: hit.relPath
-            })
-          } catch (err) {
-            orca.log(`editor.open failed: ${String(err)}`)
-          }
+      const match = parseSynctexEdit(res.stdout.toString('utf8'), workspacePath, cwd)
+      if (!match) return { hit: null }
+      const source = await requireWorkspaceFile(workspacePath, match.filePath, '.tex')
+      checkWorkspace(workspacePath, workspaceId)
+      const hit = {
+        filePath: path.join(workspacePath, source.relativePath),
+        relPath: source.relativePath.split(path.sep).join('/'),
+        line: match.line
+      }
+      orca.panels.post('tex.jumpToSource', hit)
+      if (openInOrca && workspaceId) {
+        try {
+          await orca.host.call('editor.open', { workspaceId, path: hit.relPath })
+        } catch (err) {
+          orca.log(`editor.open failed: ${String(err)}`)
         }
       }
       return { hit }
@@ -653,21 +754,37 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('tex.setAutoBuild', async ({ enabled }) => {
     await orca.storage.set(STORAGE_AUTOBUILD, enabled)
-    await updateWatcher()
+    if (!enabled) cancelScheduledBuild()
     return { enabled }
   })
 
   orca.panels.handle('tex.openExternalPdf', async ({ pdfPath }) => {
-    if (!pdfPath.toLowerCase().endsWith('.pdf')) return { opened: false }
     try {
-      await fsp.access(pdfPath)
+      const workspacePath = requireActiveWorkspace()
+      const workspaceId = activeWorkspaceId
+      const pdf = await requireWorkspaceFile(workspacePath, pdfPath, '.pdf')
+      checkWorkspace(workspacePath, workspaceId)
       if (process.platform === 'win32') {
-        await runCommand('cmd', ['/c', 'start', '', pdfPath], { env, timeoutMs: 5_000 })
-      } else {
-        const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open'
-        await runCommand(cmd, [pdfPath], { env, timeoutMs: 5_000 })
+        // Use the OS file association with a literal FileName supplied as data.
+        const script = [
+          "$ErrorActionPreference = 'Stop'",
+          '$info = New-Object System.Diagnostics.ProcessStartInfo',
+          '$info.FileName = $env:ORCA_PDF_PATH',
+          '$info.UseShellExecute = $true',
+          '[void][System.Diagnostics.Process]::Start($info)'
+        ].join('; ')
+        const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? env.WINDIR
+        if (!systemRoot || !path.isAbsolute(systemRoot)) return { opened: false }
+        const powershell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        const res = await runCommand(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+          env: { ...env, ORCA_PDF_PATH: pdf.path },
+          timeoutMs: 5_000
+        })
+        return { opened: res.code === 0 }
       }
-      return { opened: true }
+      const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open'
+      const res = await runCommand(cmd, [pdf.path], { env, timeoutMs: 5_000 })
+      return { opened: res.code === 0 }
     } catch {
       return { opened: false }
     }
@@ -675,31 +792,27 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('tex.identifyFile', async ({ head, length }) => {
     const files = await ensureInitialized()
+    const workspacePath = activeWorkspacePath
+    const workspaceId = activeWorkspaceId
+    if (!workspacePath) return { filePath: null, rootPath: null }
     let matched: TexFileEntry | null = null
+    let partialMatch: TexFileEntry | null = null
     for (const f of files) {
       try {
-        const content = await fsp.readFile(f.absPath, 'utf8')
-        if (content.startsWith(head) && Math.abs(content.length - length) < 64) {
+        const tex = await requireWorkspaceFile(workspacePath, f.absPath, '.tex')
+        const content = await fsp.readFile(tex.path, 'utf8')
+        if (!content.startsWith(head)) continue
+        if (Math.abs(content.length - length) < 64) {
           matched = f
           break
         }
+        if (head.length >= 24 && !partialMatch) partialMatch = f
       } catch {
         // continue
       }
     }
-    if (!matched && head.length >= 24) {
-      for (const f of files) {
-        try {
-          const content = await fsp.readFile(f.absPath, 'utf8')
-          if (content.startsWith(head)) {
-            matched = f
-            break
-          }
-        } catch {
-          // continue
-        }
-      }
-    }
+    checkWorkspace(workspacePath, workspaceId)
+    matched ??= partialMatch
     const rootPath = matched?.isRoot
       ? matched.absPath
       : selectedTexPath ?? files.find((f) => f.isRoot)?.absPath ?? files[0]?.absPath ?? null
@@ -709,41 +822,37 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  // --- Hook: Rebuild immediately whenever a .tex / .bib file is saved in Orca ---
+  // Recompile after an explicit save and after Orca has written the file.
   orca.hooks.on('editor.save.before', async (event, next) => {
-    const ext = path.extname(event.path || '').toLowerCase()
-    if (WATCH_EXTENSIONS.has(ext)) {
-      const { autoBuild } = await getSettings()
-      if (autoBuild) {
-        const target = selectedTexPath
-        if (target) {
-          // Wait briefly for Orca to finish writing the saved file to disk
-          scheduleBuild(target, 'save', 250)
-        } else if (activeWorkspacePath) {
-          const absSaved = path.isAbsolute(event.path)
-            ? event.path
-            : path.join(activeWorkspacePath, event.path)
-          if (await isRootTexFile(absSaved)) {
-            selectedTexPath = absSaved
-            scheduleBuild(absSaved, 'save', 250)
-          }
-        }
-      }
+    const workspacePath = activeWorkspacePath
+    const workspaceId = activeWorkspaceId
+    const extension = path.extname(event.path).toLowerCase()
+    if (stopped || !workspacePath || event.workspaceId !== workspaceId || !SAVE_EXTENSIONS.has(extension)) {
+      return next(event)
     }
+    const { autoBuild } = await getSettings()
+    if (!autoBuild) return next(event)
+    checkWorkspace(workspacePath, workspaceId)
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      saveTimer = undefined
+      const buildAfterSave = async () => {
+        const saved = await requireWorkspaceFile(workspacePath, event.path, extension)
+        const target = selectedTexPath ?? (extension === '.tex' && await isRootTexFile(saved.path) ? saved.path : null)
+        checkWorkspace(workspacePath, workspaceId)
+        if (target) await runBuild(target, undefined, 'save')
+      }
+      void buildAfterSave().catch((err) => orca.log(`Save build skipped: ${String(err)}`))
+    }, 250)
     return next(event)
   })
 
   // --- Workspace Change Event ---
   orca.events.on('workspace.changed', async () => {
     const ws = await resolveWorkspace()
-    if (ws.rootPath === activeWorkspacePath) return
-    activeWorkspaceId = ws.id
-    activeWorkspaceName = ws.name
-    activeWorkspacePath = ws.rootPath
-    const files = ws.rootPath ? await scanTexFiles(ws.rootPath) : []
-    selectedTexPath = await pickInitialSelection(ws.rootPath, files)
-    const existingPdf = selectedTexPath ? await inspectPdf(pdfPathForTex(selectedTexPath)) : null
-    await updateWatcher()
+    if (stopped || (ws.rootPath === activeWorkspacePath && ws.id === activeWorkspaceId)) return
+    const files = await ensureInitialized(ws)
+    const existingPdf = await inspectSelectedPdf()
     orca.panels.post('tex.workspaceChanged', {
       workspaceName: activeWorkspaceName,
       workspacePath: activeWorkspacePath,
@@ -752,4 +861,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       existingPdf
     })
   })
+
+  await ensureInitialized()
 }

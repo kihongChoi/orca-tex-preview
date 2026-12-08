@@ -977,12 +977,7 @@
         const sel = await window.orca.plugin.request('tex.select', { path: rootTexPath })
         if (sel.existingPdf) {
           await loadPdf(sel.existingPdf, false)
-          if (!sel.existingPdf.hasSynctex) {
-            setStatus('building', 'Generating SyncTeX…')
-            void runBuild()
-          } else {
-            setStatus('ok', `Ready · ${sel.existingPdf.pages}p`)
-          }
+          setStatus('ok', `Ready · ${sel.existingPdf.pages}p`)
         } else {
           await loadPdf(null, false)
           setStatus('', 'Press ⌘S or Build')

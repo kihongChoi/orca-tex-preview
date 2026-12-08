@@ -1,3 +1,6 @@
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
@@ -37,18 +40,20 @@ test('parseSynctexView parses page and bounding box', () => {
 })
 
 test('parseSynctexEdit normalizes file path and line', () => {
+  const workspace = os.tmpdir()
+  const paper = path.join(workspace, 'paper')
   const sample = [
     'SyncTeX result begin',
-    'Output:/tmp/paper/_main_v2.pdf',
-    'Input:/tmp/paper/./_main_v2.tex',
+    `Output:${path.join(paper, '_main_v2.pdf')}`,
+    `Input:${paper}${path.sep}.${path.sep}_main_v2.tex`,
     'Line:310',
     'Column:-1',
     'SyncTeX result end'
   ].join('\n')
 
-  const hit = main.parseSynctexEdit(sample, '/tmp')
+  const hit = main.parseSynctexEdit(sample, workspace)
   assert.deepEqual(hit, {
-    filePath: '/tmp/paper/_main_v2.tex',
+    filePath: path.join(paper, '_main_v2.tex'),
     relPath: 'paper/_main_v2.tex',
     line: 310
   })
@@ -71,4 +76,75 @@ test('tex.init and tex.setAutoBuild persist state without refusals', async () =>
   assert.deepEqual(worker.refusals, [])
 
   await worker.deactivate()
+})
+
+test('file requests enforce workspace containment and compiler allowlisting', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'orca-tex-test-'))
+  const root = path.join(directory, 'paper')
+  const outside = path.join(directory, 'paper-other')
+  const linked = path.join(root, 'linked')
+  const tex = '\\documentclass{article}\n'
+  const pdf = Buffer.from('%PDF-1.4\n')
+  const host = mockHost({
+    settings: { compiler: 'unknown', autoBuild: true },
+    results: {
+      'workspace.readContext': { workspaceId: 'paper', displayName: 'paper', branch: '', terminals: [] },
+      'workspace.list': {
+        workspaces: [{ id: 'paper', kind: 'folder', name: 'paper', path: root, branch: null, hostId: 'local' }],
+        truncated: false
+      }
+    }
+  })
+  try {
+    await fs.mkdir(root)
+    await fs.mkdir(outside)
+    await fs.mkdir(path.join(root, 'directory.pdf'))
+    await fs.symlink(outside, linked, process.platform === 'win32' ? 'junction' : 'dir')
+    await fs.writeFile(path.join(root, 'main.tex'), tex)
+    await fs.writeFile(path.join(root, '-document.tex'), tex)
+    await fs.writeFile(path.join(root, '&document.tex'), tex)
+    await fs.writeFile(path.join(root, 'preview.pdf'), pdf)
+    await fs.writeFile(path.join(outside, 'main.tex'), tex)
+    await fs.writeFile(path.join(outside, 'preview.pdf'), pdf)
+    if (process.platform !== 'win32') {
+      await fs.writeFile(path.join(root, '\\document.tex'), tex)
+      await fs.writeFile(path.join(root, 'document\t.tex'), tex)
+      await fs.symlink(path.join(outside, 'preview.pdf'), path.join(root, 'main.pdf'))
+    }
+
+    const worker = await mountWorker(main, { host })
+    try {
+      const init = await worker.request('tex.init')
+      assert.equal(init.compiler, 'latexmk')
+      assert.deepEqual(init.files.map((file) => file.relPath), ['main.tex'])
+      assert.equal(init.existingPdf, null)
+
+      const chunk = await worker.request('tex.readPdfChunk', { pdfPath: 'preview.pdf', offset: 1, length: 3 })
+      assert.equal(Buffer.from(chunk.chunkBase64, 'base64').toString(), 'PDF')
+      const selection = await worker.request('tex.select', { path: 'main.tex' })
+      assert.equal(selection.selectedPath, path.join(root, 'main.tex'))
+      assert.equal(selection.existingPdf, null)
+
+      for (const pdfPath of ['../paper-other/preview.pdf', 'linked/preview.pdf', 'main.tex', 'directory.pdf']) {
+        await assert.rejects(worker.request('tex.readPdfChunk', { pdfPath, offset: 0, length: 16 }))
+        assert.deepEqual(await worker.request('tex.openExternalPdf', { pdfPath }), { opened: false })
+      }
+      for (const texPath of ['../paper-other/main.tex', 'linked/main.tex', '-document.tex', '&document.tex']) {
+        await assert.rejects(worker.request('tex.select', { path: texPath }))
+        await assert.rejects(worker.request('tex.build', { path: texPath }))
+      }
+      await assert.rejects(worker.request('tex.build', { path: 'main.tex', compiler: 'unknown' }))
+      assert.deepEqual(await worker.request('tex.synctexInverse', {
+        pdfPath: 'linked/preview.pdf', page: 1, x: 12, y: 12, openInOrca: true
+      }), { hit: null })
+      assert.deepEqual(await worker.request('tex.synctexForward', {
+        texPath: 'linked/main.tex', pdfPath: 'preview.pdf', line: 1
+      }), { hit: null })
+      assert.equal(worker.posts.some(({ event }) => event === 'tex.buildStarted' || event === 'tex.jumpToSource'), false)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true })
+  }
 })

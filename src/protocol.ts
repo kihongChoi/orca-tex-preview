@@ -115,7 +115,7 @@ declare module 'orca' {
     }
     'tex.buildStarted': {
       path: string
-      trigger: 'manual' | 'watch' | 'save'
+      trigger: 'manual' | 'save'
     }
     'tex.buildFinished': BuildResult
     'tex.jumpToSource': SynctexInverseHit
