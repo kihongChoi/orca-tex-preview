@@ -4,14 +4,14 @@ Live **PDF.js** vector preview, automatic rebuild on save, LaTeX syntax highligh
 
 ## Features
 
-- **LaTeX Studio (Custom `.tex` Editor)**: Side-by-side `.tex` editor with syntax highlighting, active-line indicator, resizable split divider, and live vector PDF preview.
+- **LaTeX Studio (Custom `.tex` Editor)**: Side-by-side `.tex` editor with syntax highlighting, active-line indicator, resizable split divider, and live vector PDF preview. Use **Word Wrap** for long lines, **Find** (`⌘F` / `Ctrl+F`) to search the current file, and **Outline** to jump to headings.
 - **Sidebar Preview Panel**: Dedicated `LaTeX Preview` sidebar panel for viewing and building any `.tex` file in the active workspace.
 - **Real Vector PDF.js Rendering**: Crisp HiDPI `<canvas>` rendering with selectable/copyable text, single-page (`1P`) and two-page side-by-side (`2P`) layouts, zoom (`−` / `Fit` / `+`), and scroll-position preservation across rebuilds.
 - **Auto-Build on Save**: Recompiles after you save a `.tex`, `.bib`, `.sty`, `.cls`, or `.bst` file in Orca. Opening a `.tex` file loads any existing PDF preview.
 - **Bidirectional SyncTeX**:
   - **TeX → PDF**: `⌘+Click` (or `Ctrl+Click`) in the code editor, or click **Sync**, to jump to and highlight the corresponding location in the PDF.
   - **PDF → TeX**: `⌘+Click` (or **Double-Click**) anywhere in the PDF to jump directly to the matching source file and line.
-- **Build Diagnostics**: Parses LaTeX errors and warnings into a collapsible log drawer.
+- **Build Diagnostics**: Click a diagnostic with a `.tex` path and line number in **Log** to open the matching source location, including in another file.
 
 ## Requirements
 
@@ -23,9 +23,7 @@ A local TeX distribution available on your `PATH` (e.g., [MacTeX](https://www.tu
 
 ## Install
 
-```bash
-orca plugin install kihongChoi/orca-tex-preview
-```
+Download the plugin source. In Orca, open **Settings → Plugins → Add → From folder** and select the folder containing `orca-plugin.json`.
 
 Because this plugin runs a local Node.js worker to invoke your TeX compiler and read workspace files, Orca will display the requested permissions and ask for your explicit approval before enabling it.
 
