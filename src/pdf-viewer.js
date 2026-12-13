@@ -159,7 +159,7 @@ export class PdfJsViewer {
     const bytes = await fetchPdfBytes(pdfInfo.pdfPath)
     if (token !== this.loadToken) return
 
-    const loadingTask = pdfjsLib.getDocument({ data: bytes })
+    const loadingTask = pdfjsLib.getDocument({ data: bytes, isEvalSupported: false })
     const pdfDoc = await loadingTask.promise
     if (token !== this.loadToken) {
       pdfDoc.destroy()
