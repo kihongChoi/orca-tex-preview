@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
@@ -15,6 +16,30 @@ test('parseLatexDiagnostics extracts errors and warnings', () => {
   assert.equal(diags[0].level, 'error')
   assert.equal(diags[1].level, 'warning')
   assert.equal(diags[2].level, 'error')
+})
+
+test('parseLatexDiagnostics resolves source lines in included TeX files', () => {
+  const workspace = path.resolve('paper')
+  const mainTex = path.join(workspace, 'src', 'main.tex')
+  const sample = [
+    './main.tex:7: Missing $ inserted.',
+    '"../sections/Related Work.tex":17: Undefined control sequence.',
+    './sections/Results.tex:17: LaTeX Warning: Duplicate label.',
+    './sections/Results.tex:17: LaTeX Warning: Duplicate label.',
+    '../../external.tex:3: Error from outside the workspace.',
+    'LaTeX Warning: References may have changed.'
+  ].join('\n')
+
+  const diagnostics = main.parseLatexDiagnostics(sample, mainTex, workspace)
+  assert.equal(diagnostics.length, 5)
+  assert.deepEqual(diagnostics.map((diagnostic) => diagnostic.location), [
+    { filePath: mainTex, line: 7 },
+    { filePath: path.join(workspace, 'sections', 'Related Work.tex'), line: 17 },
+    { filePath: path.join(workspace, 'src', 'sections', 'Results.tex'), line: 17 },
+    undefined,
+    undefined
+  ])
+  assert.equal(diagnostics[2].level, 'warning')
 })
 
 test('parseSynctexView parses page and bounding box', () => {

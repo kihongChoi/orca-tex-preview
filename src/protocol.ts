@@ -6,9 +6,15 @@ export interface TexFileEntry {
   isRoot: boolean
 }
 
+export interface SourceLocation {
+  filePath: string
+  line: number
+}
+
 export interface DiagnosticItem {
   level: 'error' | 'warning'
   message: string
+  location?: SourceLocation
 }
 
 export interface PdfInfo {
@@ -41,10 +47,8 @@ export interface SynctexForwardHit {
   H: number
 }
 
-export interface SynctexInverseHit {
-  filePath: string
+export interface SynctexInverseHit extends SourceLocation {
   relPath: string
-  line: number
 }
 
 export interface InitState {
@@ -92,6 +96,14 @@ declare module 'orca' {
       input: { pdfPath: string; page: number; x: number; y: number; openInOrca?: boolean }
       output: { hit: SynctexInverseHit | null }
     }
+    'tex.openDiagnosticSource': {
+      input: SourceLocation
+      output: { opened: boolean }
+    }
+    'tex.takeDiagnosticJump': {
+      input: { filePath: string }
+      output: { line: number | null }
+    }
     'tex.setAutoBuild': {
       input: { enabled: boolean }
       output: { enabled: boolean }
@@ -118,6 +130,6 @@ declare module 'orca' {
       trigger: 'manual' | 'watch' | 'save'
     }
     'tex.buildFinished': BuildResult
-    'tex.jumpToSource': SynctexInverseHit
+    'tex.jumpToSource': SynctexInverseHit & { diagnostic?: boolean }
   }
 }

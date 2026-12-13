@@ -177,7 +177,12 @@ export function synctexPathForPdf(pdfPath: string): string {
   return path.join(dir, `${stem}.synctex.gz`)
 }
 
-export function parseLatexDiagnostics(logText: string): DiagnosticItem[] {
+function isWithinDirectory(relativePath: string): boolean {
+  return relativePath !== '' && relativePath !== '..' &&
+    !relativePath.startsWith('..' + path.sep) && !path.isAbsolute(relativePath)
+}
+
+export function parseLatexDiagnostics(logText: string, texPath?: string, workspacePath?: string): DiagnosticItem[] {
   const items: DiagnosticItem[] = []
   const seen = new Set<string>()
   const lines = logText.split(/\r?\n/)
@@ -186,30 +191,36 @@ export function parseLatexDiagnostics(logText: string): DiagnosticItem[] {
     const line = lines[i].trim()
     if (!line) continue
 
-    let level: 'error' | 'warning' | null = null
+    const located = line.match(/^"?((?:[A-Z]:)?[^":]+\.(?:tex|sty|cls|bib|bst))"?:(\d+):\s*(.+)$/i)
+    const detail = located?.[3] ?? line
+    let level: DiagnosticItem['level'] | null = null
     let message = line
 
-    if (line.startsWith('! ')) {
+    if (detail.startsWith('! ')) {
       level = 'error'
       const next = lines[i + 1]?.trim()
-      if (next && next.startsWith('l.')) {
-        message = `${line} (${next})`
-      }
-    } else if (/^[^\s:]+\.tex:\d+:\s+/.test(line)) {
+      if (next?.startsWith('l.')) message += ' (' + next + ')'
+    } else if (/Undefined control sequence/i.test(detail)) {
       level = 'error'
-    } else if (
-      line.includes('LaTeX Warning:') ||
-      (line.includes('Package ') && line.includes('Warning:')) ||
-      line.includes('Undefined control sequence')
-    ) {
-      level = line.includes('Undefined control sequence') ? 'error' : 'warning'
+    } else if (/(?:LaTeX(?: Font)?|Package \S+|Class \S+) Warning:/.test(detail)) {
+      level = 'warning'
+    } else if (located) {
+      level = 'error'
     }
+    if (!level || seen.has(message)) continue
+    seen.add(message)
 
-    if (level && !seen.has(message)) {
-      seen.add(message)
-      items.push({ level, message })
-      if (items.length >= 40) break
+    const diagnostic: DiagnosticItem = { level, message }
+    if (located && texPath && /\.tex$/i.test(located[1])) {
+      const filePath = path.resolve(path.dirname(texPath), located[1])
+      const sourceLine = Number(located[2])
+      if (Number.isSafeInteger(sourceLine) && sourceLine > 0 &&
+          (!workspacePath || isWithinDirectory(path.relative(workspacePath, filePath)))) {
+        diagnostic.location = { filePath, line: sourceLine }
+      }
     }
+    items.push(diagnostic)
+    if (items.length >= 40) break
   }
   return items
 }
@@ -312,6 +323,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   let activeWorkspaceName: string | null = null
   let selectedTexPath: string | null = null
   let lastBuild: BuildResult | null = null
+  let pendingDiagnosticJump: { hit: SynctexInverseHit; workspaceId: string; expiresAt: number } | null = null
   let watcher: fs.FSWatcher | null = null
   let watchTimer: NodeJS.Timeout | null = null
   let buildingPath: string | null = null
@@ -431,6 +443,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     buildingPath = texPath
     pendingRebuild = false
+    const buildWorkspacePath = activeWorkspacePath ?? undefined
     const settings = await getSettings()
     const compiler = compilerOverride || settings.compiler || 'latexmk'
     const texDir = path.dirname(texPath)
@@ -481,7 +494,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     const durationMs = Date.now() - start
     const pdf = await inspectPdf(pdfPath)
-    const diagnostics = parseLatexDiagnostics(combinedLog)
+    const diagnostics = parseLatexDiagnostics(combinedLog, texPath, buildWorkspacePath)
     const ok = exitCode === 0 && pdf !== null
     const logTail = combinedLog.length > 24_000 ? combinedLog.slice(-24_000) : combinedLog
 
@@ -651,6 +664,44 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.panels.handle('tex.openDiagnosticSource', async ({ filePath, line }) => {
+    const workspacePath = activeWorkspacePath
+    const workspaceId = activeWorkspaceId
+    if (!workspacePath || !workspaceId || !path.isAbsolute(filePath) || !/\.tex$/i.test(filePath) ||
+        !Number.isSafeInteger(line) || line < 1) return { opened: false }
+
+    const relPath = path.relative(workspacePath, filePath)
+    if (!isWithinDirectory(relPath)) return { opened: false }
+
+    const hit = { filePath, line, relPath: relPath.split(path.sep).join('/') }
+    const jump = { hit, workspaceId, expiresAt: Date.now() + 15_000 }
+    try {
+      const [root, target, stat] = await Promise.all([
+        fsp.realpath(workspacePath), fsp.realpath(filePath), fsp.stat(filePath)
+      ])
+      if (!stat.isFile() || !isWithinDirectory(path.relative(root, target)) ||
+          workspaceId !== activeWorkspaceId) return { opened: false }
+
+      // The custom editor may load either before or after editor.open settles.
+      pendingDiagnosticJump = jump
+      await orca.host.call('editor.open', { workspaceId, path: hit.relPath })
+      if (pendingDiagnosticJump === jump) orca.panels.post('tex.jumpToSource', { ...hit, diagnostic: true })
+      return { opened: true }
+    } catch (err) {
+      if (pendingDiagnosticJump === jump) pendingDiagnosticJump = null
+      orca.log('Could not open build diagnostic source: ' + String(err))
+      return { opened: false }
+    }
+  })
+
+  orca.panels.handle('tex.takeDiagnosticJump', async ({ filePath }) => {
+    const jump = pendingDiagnosticJump
+    if (!jump || jump.expiresAt < Date.now() || jump.workspaceId !== activeWorkspaceId ||
+        path.relative(jump.hit.filePath, filePath) !== '') return { line: null }
+    pendingDiagnosticJump = null
+    return { line: jump.hit.line }
+  })
+
   orca.panels.handle('tex.setAutoBuild', async ({ enabled }) => {
     await orca.storage.set(STORAGE_AUTOBUILD, enabled)
     await updateWatcher()
@@ -675,8 +726,18 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('tex.identifyFile', async ({ head, length }) => {
     const files = await ensureInitialized()
+    const jump = pendingDiagnosticJump
+    let candidates = files
+    if (jump && jump.workspaceId === activeWorkspaceId && jump.expiresAt >= Date.now()) {
+      const requested = files.find((file) => path.relative(file.absPath, jump.hit.filePath) === '') ?? {
+        absPath: jump.hit.filePath,
+        relPath: jump.hit.relPath,
+        isRoot: await isRootTexFile(jump.hit.filePath)
+      }
+      candidates = [requested, ...files.filter((file) => file !== requested)]
+    }
     let matched: TexFileEntry | null = null
-    for (const f of files) {
+    for (const f of candidates) {
       try {
         const content = await fsp.readFile(f.absPath, 'utf8')
         if (content.startsWith(head) && Math.abs(content.length - length) < 64) {
@@ -688,7 +749,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (!matched && head.length >= 24) {
-      for (const f of files) {
+      for (const f of candidates) {
         try {
           const content = await fsp.readFile(f.absPath, 'utf8')
           if (content.startsWith(head)) {

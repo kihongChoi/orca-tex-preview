@@ -253,6 +253,15 @@
       border-radius: 4px;
       word-break: break-word;
     }
+    .diag-list[hidden] { display: none; }
+    button.diag-item {
+      height: auto;
+      min-height: 24px;
+      justify-content: flex-start;
+      text-align: left;
+      white-space: normal;
+      text-decoration: underline;
+    }
     .diag-item.error { background: rgba(248, 113, 113, 0.14); color: var(--danger); }
     .diag-item.warning { background: rgba(251, 191, 36, 0.12); color: var(--warn); }
 
@@ -419,7 +428,7 @@
     </div>
 
     <div id="logDrawer" class="log-drawer">
-      <div id="diagList" class="diag-list"></div>
+      <div id="diagList" class="diag-list" hidden></div>
       <pre id="logRaw" class="log-raw"></pre>
     </div>
 
@@ -433,6 +442,7 @@
 
   <script type="module">
     import { PdfJsViewer } from './pdf-viewer.js'
+    import { openDiagnosticSource, renderBuildDiagnostics } from './diagnostics.js'
 
     const state = {
       files: [],
@@ -518,9 +528,10 @@
     }
 
     function updateLogView(build) {
-      diagList.innerHTML = ''
       logBadge.innerHTML = ''
       if (!build) {
+        diagList.replaceChildren()
+        diagList.hidden = true
         logRaw.textContent = 'No build output yet.'
         return
       }
@@ -537,13 +548,8 @@
         b.textContent = String(warnings.length)
         logBadge.appendChild(b)
       }
-      diagList.style.display = build.diagnostics.length ? 'flex' : 'none'
-      for (const d of build.diagnostics) {
-        const el = document.createElement('div')
-        el.className = 'diag-item ' + d.level
-        el.textContent = d.message
-        diagList.appendChild(el)
-      }
+      renderBuildDiagnostics(diagList, build.diagnostics,
+        (location) => openDiagnosticSource(location, (message) => setStatus('error', message)))
       logRaw.textContent = build.logTail || '(empty log)'
     }
 
@@ -560,6 +566,7 @@
     async function applyBuildResult(build) {
       state.building = false
       buildBtn.disabled = !state.selectedPath
+      if (build.texPath !== state.selectedPath) return
       updateLogView(build)
 
       const secs = (build.durationMs / 1000).toFixed(1)
@@ -593,9 +600,11 @@
 
     fileSelect.addEventListener('change', async () => {
       const next = fileSelect.value
-      if (!next) return
+      if (!next || next === state.selectedPath) return
       state.selectedPath = next
+      updateLogView(null)
       const res = await window.orca.plugin.request('tex.select', { path: next })
+      if (next !== state.selectedPath) return
       await loadPdf(res.existingPdf, false)
       setStatus(res.existingPdf ? 'ok' : '', res.existingPdf ? `Loaded · ${res.existingPdf.pages}p` : 'Ready to build')
     })
@@ -605,6 +614,7 @@
       state.files = res.files
       if (!state.files.some((f) => f.absPath === state.selectedPath)) {
         state.selectedPath = state.files[0]?.absPath ?? null
+        updateLogView(null)
       }
       populateFiles()
     })
@@ -676,6 +686,7 @@
       window.orca.plugin.on('tex.workspaceChanged', (payload) => {
         state.files = payload.files
         state.selectedPath = payload.selectedPath
+        updateLogView(null)
         populateFiles()
         void loadPdf(payload.existingPdf, false)
       })

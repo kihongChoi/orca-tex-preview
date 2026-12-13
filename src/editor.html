@@ -185,7 +185,8 @@
       color: var(--fg);
       filter: none;
     }
-    button.ghost.active {
+    button.ghost.active,
+    button.ghost[aria-pressed="true"] {
       background: var(--surface-2);
       color: var(--accent);
     }
@@ -262,8 +263,10 @@
       user-select: none;
       overflow: hidden;
       flex-shrink: 0;
-      white-space: pre;
     }
+
+    .gutter-line { height: 20px; }
+    .word-wrap .gutter-line { height: var(--wrapped-line-height, 20px); }
 
     .code-stage {
       flex: 1;
@@ -283,8 +286,8 @@
       transform: translateY(12px);
     }
 
-    pre.code-highlight,
-    textarea.code-input {
+    .code-highlight,
+    .code-input {
       position: absolute;
       inset: 0;
       margin: 0;
@@ -296,11 +299,21 @@
       tab-size: 2;
       white-space: pre;
       overflow: auto;
-      word-wrap: normal;
+      overflow-wrap: normal;
       letter-spacing: 0;
+      font-kerning: none;
+      font-variant-ligatures: none;
     }
 
-    pre.code-highlight {
+    .word-wrap .code-highlight,
+    .word-wrap .code-input {
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+    }
+
+    .code-line { min-height: 20px; }
+
+    .code-highlight {
       z-index: 1;
       pointer-events: none;
       color: var(--fg);
@@ -308,8 +321,10 @@
       overflow: hidden;
     }
 
-    textarea.code-input {
+    .code-input {
       z-index: 2;
+      width: 100%;
+      height: 100%;
       outline: none;
       resize: none;
       background: transparent;
@@ -318,7 +333,7 @@
       -webkit-text-fill-color: transparent;
     }
 
-    textarea.code-input::selection {
+    .code-input::selection {
       background: rgba(91, 140, 255, 0.35);
       -webkit-text-fill-color: transparent;
     }
@@ -447,6 +462,46 @@
       z-index: 4;
     }
 
+    .editor-tools {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .editor-tools[hidden] { display: none; }
+    .find-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+    }
+    .find-input {
+      flex: 1 1 90px;
+      min-width: 0;
+      height: 26px;
+      padding: 0 6px;
+      background: var(--editor-bg);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font: inherit;
+    }
+    .find-status { color: var(--muted); white-space: nowrap; }
+    ::highlight(find-match) { background: #fbbf24; color: #17191f; }
+    .outline { max-height: min(26vh, 160px); overflow: auto; padding: 4px 8px; }
+    .outline p { margin: 4px 0; color: var(--muted); }
+    .outline-item {
+      display: flex;
+      width: 100%;
+      height: auto;
+      min-height: 26px;
+      padding-inline-start: calc(6px + 12px * var(--outline-depth));
+      justify-content: flex-start;
+      text-align: left;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
     .log-drawer {
       display: none;
       max-height: 28%;
@@ -460,6 +515,21 @@
       white-space: pre-wrap;
     }
     .log-drawer.open { display: block; }
+    .diag-list { display: grid; gap: 4px; margin-bottom: 6px; }
+    .diag-list[hidden] { display: none; }
+    .diag-item { display: block; padding: 4px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+    .diag-item.error { color: var(--danger); }
+    .diag-item.warning { color: var(--warn); }
+    button.diag-item {
+      width: 100%;
+      height: auto;
+      background: var(--surface-2);
+      text-align: left;
+      font: inherit;
+      white-space: normal;
+      text-decoration: underline;
+    }
+    .log-raw { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 
     .empty-state {
       margin: auto;
@@ -481,6 +551,9 @@
           <svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 5 7 7-7 7"/></svg>
           Sync
         </button>
+        <button id="wordWrapBtn" class="ghost" type="button" aria-pressed="false" title="Toggle soft wrapping in the source editor">Word Wrap</button>
+        <button id="findBtn" class="ghost" type="button" aria-controls="findBar" aria-expanded="false" title="Find in current file (⌘F / Ctrl+F)">Find</button>
+        <button id="outlineBtn" class="ghost" type="button" aria-controls="outline" aria-expanded="false" title="Show headings in the current file">Outline</button>
       </div>
 
       <span class="sep"></span>
@@ -518,16 +591,29 @@
       </div>
     </div>
 
-    <div id="logDrawer" class="log-drawer"></div>
+    <div id="logDrawer" class="log-drawer">
+      <div id="diagList" class="diag-list" hidden></div>
+      <pre id="logRaw" class="log-raw"></pre>
+    </div>
 
     <div class="split" id="splitRoot">
       <div class="code-pane" id="codePane">
-        <div class="editor-wrap">
-          <div class="gutter" id="gutter">1</div>
+        <div id="findBar" class="editor-tools find-bar" role="search" aria-label="Find in current file" hidden>
+          <input id="findInput" class="find-input" type="search" aria-label="Find in current file" placeholder="Find in file" spellcheck="false" autocomplete="off" />
+          <span id="findStatus" class="find-status" aria-live="polite"></span>
+          <button id="findPrev" type="button" title="Previous match (Shift+Enter)" aria-label="Previous match">↑</button>
+          <button id="findNext" type="button" title="Next match (Enter)" aria-label="Next match">↓</button>
+          <button id="findClose" type="button" title="Close find (Esc)" aria-label="Close find">×</button>
+        </div>
+        <nav id="outline" class="editor-tools outline" aria-label="Document outline" hidden></nav>
+        <div class="editor-wrap" id="editorWrap">
+          <div class="gutter" aria-hidden="true">
+            <div id="gutterLines"><div class="gutter-line">1</div></div>
+          </div>
           <div class="code-stage">
             <div class="active-line-bar" id="activeLineBar"></div>
-            <pre id="codeHighlight" class="code-highlight" aria-hidden="true"></pre>
-            <textarea id="codeInput" class="code-input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+            <div id="codeHighlight" class="code-highlight" aria-hidden="true"></div>
+            <textarea id="codeInput" class="code-input" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
           </div>
         </div>
         <div class="code-footer">
@@ -548,10 +634,20 @@
 
   <script type="module">
     import { PdfJsViewer } from './pdf-viewer.js'
+    import { openDiagnosticSource, renderBuildDiagnostics } from './diagnostics.js'
 
     const $ = (id) => document.getElementById(id)
     const buildBtn = $('buildBtn')
     const syncToPdfBtn = $('syncToPdfBtn')
+    const wordWrapBtn = $('wordWrapBtn')
+    const findBtn = $('findBtn')
+    const findBar = $('findBar')
+    const findInput = $('findInput')
+    const findStatus = $('findStatus')
+    const findPrev = $('findPrev')
+    const findNext = $('findNext')
+    const outlineBtn = $('outlineBtn')
+    const outline = $('outline')
     const statusText = $('statusText')
     const singlePageBtn = $('singlePageBtn')
     const twoPageBtn = $('twoPageBtn')
@@ -563,10 +659,13 @@
     const logBtn = $('logBtn')
     const openPdfBtn = $('openPdfBtn')
     const logDrawer = $('logDrawer')
+    const diagList = $('diagList')
+    const logRaw = $('logRaw')
     const codePane = $('codePane')
     const divider = $('divider')
     const splitRoot = $('splitRoot')
-    const gutter = $('gutter')
+    const editorWrap = $('editorWrap')
+    const gutterLines = $('gutterLines')
     const activeLineBar = $('activeLineBar')
     const codeHighlight = $('codeHighlight')
     const codeInput = $('codeInput')
@@ -579,6 +678,10 @@
     let currentPdf = null
     let building = false
     let saveBuildTimer = null
+    let wordWrap = false
+    const wordWrapKey = 'tex-preview.wordWrap'
+    let findMatches = []
+    let findIndex = -1
 
     const SECTION_CMDS = new Set([
       'part', 'chapter', 'section', 'subsection', 'subsubsection',
@@ -692,17 +795,42 @@
     }
 
     function renderHighlight() {
-      const text = codeInput.value
-      const lines = text.split('\n')
-      let gutterOut = ''
-      const htmlLines = new Array(lines.length)
-      for (let i = 0; i < lines.length; i++) {
-        gutterOut += (i + 1) + '\n'
-        htmlLines[i] = highlightLatexLine(lines[i])
-      }
-      gutter.textContent = gutterOut
-      // Trailing newline ensures last empty line keeps height aligned with textarea
-      codeHighlight.innerHTML = htmlLines.join('\n') + '\n'
+      const lines = codeInput.value.split('\n')
+      codeHighlight.innerHTML = lines.map((line) => '<div class="code-line">' + highlightLatexLine(line) + '</div>').join('')
+      gutterLines.innerHTML = lines.map((_, i) => '<div class="gutter-line">' + (i + 1) + '</div>').join('')
+      layoutEditor()
+      syncEditorScroll()
+      if (!findBar.hidden) refreshFind(false)
+      if (!outline.hidden) renderOutline()
+    }
+
+    function layoutEditor() {
+      // Match the textarea's viewport, including any space occupied by scrollbars.
+      codeHighlight.style.width = codeInput.clientWidth + 'px'
+      codeHighlight.style.height = codeInput.clientHeight + 'px'
+      if (!wordWrap) return
+
+      const heights = Array.from(codeHighlight.children, (line) => line.offsetHeight)
+      heights.forEach((height, i) => {
+        gutterLines.children[i].style.setProperty('--wrapped-line-height', height + 'px')
+      })
+    }
+
+    function setWordWrap(enabled) {
+      const firstLine = codeHighlight.firstElementChild
+      const scrollTop = codeInput.scrollTop
+      // Keep the top visible source line in view when its visual height changes.
+      const topLine = firstLine && Array.from(codeHighlight.children).find((line) =>
+        line.offsetTop + line.offsetHeight > firstLine.offsetTop + scrollTop
+      )
+
+      wordWrap = enabled
+      editorWrap.classList.toggle('word-wrap', enabled)
+      codeInput.wrap = enabled ? 'soft' : 'off'
+      wordWrapBtn.setAttribute('aria-pressed', String(enabled))
+      layoutEditor()
+      if (topLine) codeInput.scrollTop = topLine.offsetTop - firstLine.offsetTop
+      syncEditorScroll()
     }
 
     function setStatus(kind, msg) {
@@ -723,12 +851,15 @@
     function updateCursorIndicator() {
       const { line, col } = getCursorLineCol()
       cursorPos.textContent = `Ln ${line}, Col ${col}`
-      const y = 12 + (line - 1) * 20 - codeInput.scrollTop
+      const lineBox = codeHighlight.children[line - 1]
+      if (!lineBox) return
+      const y = lineBox.offsetTop - codeInput.scrollTop
+      activeLineBar.style.height = lineBox.offsetHeight + 'px'
       activeLineBar.style.transform = `translateY(${y}px)`
     }
 
     function syncEditorScroll() {
-      gutter.scrollTop = codeInput.scrollTop
+      gutterLines.style.transform = `translateY(${-codeInput.scrollTop}px)`
       codeHighlight.scrollTop = codeInput.scrollTop
       codeHighlight.scrollLeft = codeInput.scrollLeft
       updateCursorIndicator()
@@ -745,9 +876,166 @@
       codeInput.focus()
       codeInput.setSelectionRange(offset, offset + lineLen)
 
-      const targetScroll = (clamped - 1) * 20 - codeInput.clientHeight * 0.35
+      const lineTop = codeHighlight.children[clamped - 1].offsetTop - codeHighlight.firstElementChild.offsetTop
+      const targetScroll = lineTop - codeInput.clientHeight * 0.35
       codeInput.scrollTop = Math.max(0, targetScroll)
       syncEditorScroll()
+    }
+
+    function findMatchRange(line, column, length) {
+      const row = codeHighlight.children[line - 1]
+      if (!row) return null
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      const start = column - 1
+      const end = start + length
+      let offset = 0
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const next = offset + node.length
+        if (start >= offset && start < next) range.setStart(node, start - offset)
+        if (end > offset && end <= next) {
+          range.setEnd(node, end - offset)
+          return range
+        }
+        offset = next
+      }
+      return null
+    }
+
+    function showFindMatch(index, reveal) {
+      const count = findMatches.length
+      findIndex = count ? (index + count) % count : -1
+      findStatus.textContent = count ? (findIndex + 1) + ' / ' + count : (findInput.value ? 'No matches' : '')
+      findPrev.disabled = findNext.disabled = !count
+      CSS.highlights?.delete('find-match')
+      if (findIndex < 0 || !reveal) return
+
+      const start = findMatches[findIndex]
+      const length = findInput.value.length
+      codeInput.setSelectionRange(start, start + length)
+      const { line, col } = getCursorLineCol()
+      const range = findMatchRange(line, col, length)
+      if (range && CSS.highlights) CSS.highlights.set('find-match', new Highlight(range))
+      const match = range?.getClientRects()[0]
+      const view = codeHighlight.getBoundingClientRect()
+      if (match) {
+        if (match.top < view.top || match.bottom > view.bottom) {
+          codeInput.scrollTop += match.top - view.top - view.height * 0.35
+        }
+        if (match.left < view.left || match.right > view.right) {
+          codeInput.scrollLeft += match.left - view.left - 14
+        }
+      }
+      syncEditorScroll()
+    }
+
+    function refreshFind(reveal) {
+      const query = findInput.value
+      const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      findMatches = query ? Array.from(codeInput.value.matchAll(new RegExp(literal, 'giu')), (match) => match.index) : []
+      const index = findMatches.findIndex((offset) => offset >= codeInput.selectionStart)
+      showFindMatch(index < 0 ? 0 : index, reveal)
+    }
+
+    function setFindOpen(open) {
+      if (open && findBar.hidden) {
+        const selected = codeInput.value.slice(codeInput.selectionStart, codeInput.selectionEnd)
+        if (selected && !selected.includes('\n')) findInput.value = selected
+      }
+      findBar.hidden = !open
+      findBtn.classList.toggle('active', open)
+      findBtn.setAttribute('aria-expanded', String(open))
+      if (open) {
+        refreshFind(true)
+        findInput.focus()
+        findInput.select()
+      } else {
+        CSS.highlights?.delete('find-match')
+        codeInput.focus()
+      }
+    }
+
+    const outlineDepth = new Map([
+      ['part', 0], ['chapter', 0], ['section', 0], ['subsection', 1],
+      ['subsubsection', 2], ['paragraph', 3], ['subparagraph', 4]
+    ])
+
+    function readHeadingArgument(text, offset, open) {
+      while (/\s/.test(text[offset] ?? '')) offset++
+      if (text[offset] !== open) return null
+      const start = offset + 1
+      let braces = open === '{' ? 1 : 0
+      for (let i = start; i < text.length; i++) {
+        const char = text[i]
+        if (char === '\\') i++
+        else if (char === '{') braces++
+        else if (char === '}') {
+          braces--
+          if (braces === 0 && open === '{') return { value: text.slice(start, i), end: i + 1 }
+        }
+        else if (char === ']' && braces === 0 && open === '[') return { value: text.slice(start, i), end: i + 1 }
+      }
+      return null
+    }
+
+    function collectHeadings(value) {
+      // Preserve newlines so an outline entry can use its original source line.
+      let literalEnvironment = null
+      const text = value.split('\n').map((line) => {
+        if (literalEnvironment) {
+          if (line.trimStart().startsWith('\\end{' + literalEnvironment + '}')) literalEnvironment = null
+          return ''
+        }
+        const clean = line.replace(/\\verb\*?([^A-Za-z\s*]).*?\1|\\[^A-Za-z]|%.*/g, (token) => {
+          if (token.startsWith('%')) return ''
+          return token.startsWith('\\verb') ? ' '.repeat(token.length) : token
+        })
+        const opening = clean.match(/^\s*\\begin\{(verbatim\*?|Verbatim\*?|lstlisting|minted)\}/)
+        if (!opening) return clean
+        literalEnvironment = opening[1]
+        return ''
+      }).join('\n')
+
+      const commands = /\\([A-Za-z]+|[^\n])/g
+      const headings = []
+      let line = 1
+      let newline = text.indexOf('\n')
+      for (let match = commands.exec(text); match; match = commands.exec(text)) {
+        const depth = outlineDepth.get(match[1])
+        if (depth === undefined) continue
+        const start = commands.lastIndex + (text[commands.lastIndex] === '*' ? 1 : 0)
+        const shortTitle = readHeadingArgument(text, start, '[')
+        const title = readHeadingArgument(text, shortTitle?.end ?? start, '{')
+        if (!title) continue
+        while (newline !== -1 && newline < match.index) {
+          line++
+          newline = text.indexOf('\n', newline + 1)
+        }
+        headings.push({ line, depth, title: title.value.replace(/\s+/g, ' ').trim() || match[1] })
+        commands.lastIndex = title.end
+      }
+      return headings
+    }
+
+    function renderOutline() {
+      const headings = collectHeadings(codeInput.value)
+      if (!headings.length) {
+        const empty = document.createElement('p')
+        empty.textContent = 'No section headings in this file.'
+        outline.replaceChildren(empty)
+        return
+      }
+      const items = headings.map(({ line, depth, title }) => {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'ghost outline-item'
+        button.style.setProperty('--outline-depth', depth)
+        button.title = 'Go to line ' + line
+        button.textContent = title
+        button.addEventListener('click', () => jumpEditorToLine(line))
+        return button
+      })
+      outline.replaceChildren(...items)
     }
 
     const pdfViewer = new PdfJsViewer(viewerEl, {
@@ -823,10 +1111,29 @@
       }
     }
 
+    async function revealDiagnostic(location) {
+      if (location.filePath === currentFilePath) {
+        jumpEditorToLine(location.line)
+        return
+      }
+      await openDiagnosticSource(location, (message) => setStatus('error', message))
+    }
+
+    async function takeDiagnosticJump() {
+      if (!currentFilePath) return
+      try {
+        const { line } = await window.orca.plugin.request('tex.takeDiagnosticJump', { filePath: currentFilePath })
+        if (Number.isSafeInteger(line) && line > 0) jumpEditorToLine(line)
+      } catch {
+        // The document can still load if the worker is unavailable.
+      }
+    }
+
     async function applyBuildResult(build) {
       building = false
       buildBtn.disabled = false
-      logDrawer.textContent = build.logTail || '(empty log)'
+      renderBuildDiagnostics(diagList, build.diagnostics, revealDiagnostic)
+      logRaw.textContent = build.logTail || '(empty log)'
       const secs = (build.durationMs / 1000).toFixed(1)
       if (build.ok && build.pdf) {
         setStatus('ok', `${secs}s · ${build.pdf.pages}p`)
@@ -841,10 +1148,13 @@
 
     // --- Editor interactions ---
     codeInput.addEventListener('scroll', syncEditorScroll)
+    new ResizeObserver(() => {
+      layoutEditor()
+      syncEditorScroll()
+    }).observe(codeInput)
 
     codeInput.addEventListener('input', () => {
       renderHighlight()
-      updateCursorIndicator()
       if (session) session.change(codeInput.value)
     })
 
@@ -865,6 +1175,34 @@
         if (saveBuildTimer) clearTimeout(saveBuildTimer)
         saveBuildTimer = setTimeout(() => void runBuild(), 120)
       }
+    })
+
+    window.addEventListener('keydown', (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'f') {
+        ev.preventDefault()
+        ev.stopPropagation()
+        setFindOpen(true)
+      } else if (ev.key === 'Escape' && !findBar.hidden && (findBar.contains(ev.target) || ev.target === codeInput)) {
+        ev.preventDefault()
+        ev.stopPropagation()
+        setFindOpen(false)
+      }
+    }, true)
+    findBtn.addEventListener('click', () => setFindOpen(findBar.hidden))
+    findClose.addEventListener('click', () => setFindOpen(false))
+    findInput.addEventListener('input', () => refreshFind(true))
+    findInput.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' || ev.isComposing) return
+      ev.preventDefault()
+      showFindMatch(findIndex + (ev.shiftKey ? -1 : 1), true)
+    })
+    findPrev.addEventListener('click', () => showFindMatch(findIndex - 1, true))
+    findNext.addEventListener('click', () => showFindMatch(findIndex + 1, true))
+    outlineBtn.addEventListener('click', () => {
+      outline.hidden = !outline.hidden
+      outlineBtn.classList.toggle('active', !outline.hidden)
+      outlineBtn.setAttribute('aria-expanded', String(!outline.hidden))
+      if (!outline.hidden) renderOutline()
     })
 
     // Draggable split divider
@@ -890,6 +1228,14 @@
     // Toolbar buttons
     buildBtn.addEventListener('click', () => void runBuild())
     syncToPdfBtn.addEventListener('click', () => void forwardSync())
+    wordWrapBtn.addEventListener('click', () => {
+      setWordWrap(!wordWrap)
+      try {
+        window.localStorage.setItem(wordWrapKey, wordWrap ? 'on' : 'off')
+      } catch {
+        // Some embedded views do not expose persistent web storage.
+      }
+    })
 
     singlePageBtn.addEventListener('click', () => {
       pdfViewer.setViewMode('single')
@@ -937,7 +1283,6 @@
       codeInput.value = session.value
       codeInput.readOnly = session.readOnly
       renderHighlight()
-      updateCursorIndicator()
 
       session.onReplace((nextText) => {
         const prevTop = codeInput.scrollTop
@@ -969,9 +1314,11 @@
 
       window.orca.plugin.on('tex.jumpToSource', (hit) => {
         if (currentFilePath && hit.filePath === currentFilePath) {
-          jumpEditorToLine(hit.line)
+          if (hit.diagnostic) void takeDiagnosticJump()
+          else jumpEditorToLine(hit.line)
         }
       })
+      void takeDiagnosticJump()
 
       if (rootTexPath) {
         const sel = await window.orca.plugin.request('tex.select', { path: rootTexPath })
@@ -992,6 +1339,12 @@
       }
     }
 
+    try {
+      wordWrap = window.localStorage.getItem(wordWrapKey) === 'on'
+    } catch {
+      // Keep the default when persistent web storage is unavailable.
+    }
+    setWordWrap(wordWrap)
     bootstrap()
   </script>
 </body>
