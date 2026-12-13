@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "tex-preview",
   "name": "LaTeX Preview",
-  "version": "0.3.0",
-  "description": "Live PDF.js preview, auto-build on save, and bidirectional SyncTeX for .tex files inside Orca.",
+  "version": "0.3.1",
+  "description": "LaTeX editing, AI Assist, live PDF preview, and bidirectional SyncTeX inside Orca.",
   "author": {
     "name": "LaTeX Preview Maintainers"
   },
@@ -76,6 +76,15 @@
     },
     {
       "kind": "settings:own"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "terminal:send"
     }
   ]
 }

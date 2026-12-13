@@ -13,6 +13,19 @@ Live **PDF.js** vector preview, automatic rebuild on save, LaTeX syntax highligh
   - **PDF → TeX**: `⌘+Click` (or **Double-Click**) anywhere in the PDF to jump directly to the matching source file and line.
 - **Build Diagnostics**: Click a diagnostic with a `.tex` path and line number in **Log** to open the matching source location, including in another file.
 
+## AI Assist
+
+Open **AI Assist** in LaTeX Studio and select an Orca agent. **Model** lists the agent's available models from the Orca CLI. Choose **Orca default** to use the agent's configured model.
+
+AI Assist uses the account and permissions configured for that agent in Orca. A request gives the selected agent the source or diagnostics shown in the dialog. Context and project tasks let the agent consult related workspace files.
+
+- **Revise selected text** edits the chosen passage. **Create a LaTeX table** formats selected or pasted data, including supplied means, standard deviations, and requested emphasis.
+- **Explain selection in context** uses the root manuscript and relevant saved project files to explain selected prose, notation, or equations. Ask an optional question to focus the explanation. The answer appears in AI Assist and leaves the source unchanged.
+- **Draft an equation or TikZ diagram** turns a description into a LaTeX snippet and lists any packages needed.
+- **Transcribe an equation or table image** takes the workspace path of a PNG or JPEG and requires an agent that can view images. Images up to 512 KiB appear alongside the suggested source. Apply the proposal and save to check the result in the PDF.
+- **Fix a build error** uses the latest compiler log and the selected text or reported source lines. Open the relevant source from the build log when the error is in an included file. Apply the fix and save to recompile.
+- **Review the manuscript**, **Find missing citations**, and **Migrate to a journal template** start an Orca agent session for the saved project. Review the findings, BibTeX suggestions, or proposed migration patch in that session before asking the agent to make changes.
+
 ## Requirements
 
 A local TeX distribution available on your `PATH` (e.g., [MacTeX](https://www.tug.org/mactex/) or [TeX Live](https://www.tug.org/texlive/)):
@@ -23,9 +36,13 @@ A local TeX distribution available on your `PATH` (e.g., [MacTeX](https://www.tu
 
 ## Install
 
-Download the plugin source. In Orca, open **Settings → Plugins → Add → From folder** and select the folder containing `orca-plugin.json`.
+```bash
+orca plugin install kihongChoi/orca-tex-preview
+```
 
 Because this plugin runs a local Node.js worker to invoke your TeX compiler and read workspace files, Orca will display the requested permissions and ask for your explicit approval before enabling it.
+
+You can also download the source for a release and choose **Settings → Plugins → Add → From folder** in Orca. AI Assist uses Orca's agent launch, terminal read, and terminal control capabilities to run requests and collect proposals.
 
 ## Settings
 
@@ -38,4 +55,4 @@ Builds write the PDF and auxiliary files such as `.aux`, `.log`, and `.synctex.g
 
 ## License
 
-MIT — see [LICENSE](./LICENSE). Includes bundled [PDF.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist` v4.10.38) licensed under the Apache License 2.0.
+MIT — see [LICENSE](./LICENSE). Includes bundled [PDF.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist` v4.10.38) licensed under the [Apache License 2.0](./vendor/pdfjs/LICENSE).

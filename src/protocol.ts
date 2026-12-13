@@ -66,9 +66,39 @@ export interface InitState {
   }
 }
 
+export type AssistAgent = 'codex' | 'claude' | 'antigravity'
+
+export interface AssistModel {
+  id: string
+  label: string
+  isDefault: boolean
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'tex.init': { output: InitState }
+    'tex.assistModels': {
+      input: { agent: AssistAgent; filePath: string }
+      output: { models: AssistModel[] }
+    }
+    'tex.assistSelection': {
+      input: {
+        agent?: AssistAgent; model?: string
+        filePath: string; instruction: string; selection: string
+        before: string; after: string; section: string
+        kind?: 'revise' | 'table' | 'draft' | 'fix' | 'image' | 'explain'; details?: string
+        documentContext?: { rootPath: string; line: number; locale: string }
+      }
+      output: { replacement: string; explanation?: string; sourceImage?: string }
+    }
+    'tex.assistProject': {
+      input: {
+        agent: AssistAgent; model?: string
+        filePath: string; rootPath: string; task: 'review' | 'citations' | 'template'
+        instruction: string; sourceDigest?: string
+      }
+      output: { terminalId: string }
+    }
     'tex.scan': {
       output: {
         workspaceName: string | null
@@ -78,10 +108,10 @@ declare module 'orca' {
     }
     'tex.select': {
       input: { path: string }
-      output: { selectedPath: string; existingPdf: PdfInfo | null }
+      output: { selectedPath: string; existingPdf: PdfInfo | null; lastBuild: BuildResult | null }
     }
     'tex.build': {
-      input: { path: string; compiler?: string }
+      input: { path: string; compiler?: string; editorSource?: { filePath: string; digest: string } }
       output: BuildResult
     }
     'tex.readPdfChunk': {
@@ -114,7 +144,7 @@ declare module 'orca' {
     }
     'tex.identifyFile': {
       input: { head: string; length: number }
-      output: { filePath: string | null; rootPath: string | null }
+      output: { filePath: string | null; rootPath: string | null; workspaceId: string | null }
     }
   }
   interface PluginPanelEvents {

@@ -353,12 +353,18 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       padding: 3px 10px;
       background: var(--surface);
       border-top: 1px solid var(--border);
       font-size: 11px;
       color: var(--muted);
       flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .code-footer span:last-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .divider {
@@ -490,12 +496,21 @@
     ::highlight(find-match) { background: #fbbf24; color: #17191f; }
     .outline { max-height: min(26vh, 160px); overflow: auto; padding: 4px 8px; }
     .outline p { margin: 4px 0; color: var(--muted); }
+    .outline-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+    .outline-list .outline-list {
+      margin-inline-start: 12px;
+      padding-inline-start: 7px;
+      border-inline-start: 1px solid var(--border);
+    }
     .outline-item {
       display: flex;
       width: 100%;
       height: auto;
       min-height: 26px;
-      padding-inline-start: calc(6px + 12px * var(--outline-depth));
       justify-content: flex-start;
       text-align: left;
       white-space: normal;
@@ -537,13 +552,55 @@
       color: var(--muted);
       max-width: 260px;
     }
+    #assistDialog {
+      width: min(760px, calc(100vw - 32px));
+      max-height: calc(100vh - 32px);
+      box-sizing: border-box;
+      overflow: auto;
+      padding: 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--fg);
+    }
+    #assistDialog::backdrop { background: rgb(0 0 0 / 45%); }
+    #assistDialog h2 { margin: 0 0 12px; font-size: 16px; }
+    #assistDialog label { display: block; }
+    #assistDialog textarea, #assistDialog pre, #assistDialog select, #assistDialog input {
+      width: 100%;
+      box-sizing: border-box;
+      margin: 4px 0 0;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--editor-bg);
+      color: var(--fg);
+    }
+    #assistDialog textarea { resize: vertical; }
+    #assistDialog select, #assistDialog input { margin-bottom: 12px; }
+    #assistDialog [hidden] { display: none; }
+    #assistHelp { color: var(--muted); margin: 0 0 10px; }
+    #assistSourceImage:not([hidden]) { display: block; max-width: 100%; max-height: 200px; object-fit: contain; background: white; }
+    #assistDialog pre { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #assistDialog details { margin: 12px 0; }
+    .assist-agent-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    #assistModelStatus { color: var(--muted); margin: -5px 0 10px; }
+    #assistModelStatus:empty { display: none; }
+    #assistComparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    #assistComparison[hidden], .assist-actions [hidden] { display: none; }
+    @media (max-width: 560px) { #assistComparison { grid-template-columns: 1fr; } }
+    @media (max-width: 440px) { .assist-agent-row { grid-template-columns: 1fr; gap: 0; } }
+    #assistExplanation h3 { font-size: 12px; margin: 0; }
+    #assistExplanation pre { font: inherit; line-height: 1.5; max-height: min(42vh, 360px); }
+    #assistStatus { margin: 8px 0; color: var(--muted); }
+    .assist-actions { display: flex; justify-content: flex-end; gap: 8px; }
   </style>
 </head>
 <body>
   <div class="studio">
     <div class="topbar">
       <div class="group">
-        <button id="buildBtn" class="primary" title="Save & Compile (⌘S)">
+        <button id="buildBtn" class="primary" title="Compile saved source (⌘S to save)">
           <svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
           Build
         </button>
@@ -617,6 +674,7 @@
           </div>
         </div>
         <div class="code-footer">
+          <button type="button" id="assistSelectionBtn" disabled title="Open LaTeX assistance">AI Assist</button>
           <span id="cursorPos">Ln 1, Col 1</span>
           <span>⌘S Build · ⌘Click / DblClick ↔ SyncTeX</span>
         </div>
@@ -632,6 +690,63 @@
     </div>
   </div>
 
+  <dialog id="assistDialog" aria-labelledby="assistTitle">
+    <h2 id="assistTitle">LaTeX assistance</h2>
+    <label for="assistTask">Task</label>
+    <select id="assistTask">
+      <option value="revise">Revise selected text</option>
+      <option value="explain">Explain selection in context</option>
+      <option value="table">Create a LaTeX table</option>
+      <option value="draft">Draft an equation or TikZ diagram</option>
+      <option value="image">Transcribe an equation or table image</option>
+      <option value="fix">Fix a build error</option>
+      <option value="review">Review the manuscript</option>
+      <option value="citations">Find missing citations</option>
+      <option value="template">Migrate to a journal template</option>
+    </select>
+    <p id="assistHelp"></p>
+    <div class="assist-agent-row">
+      <div>
+        <label for="assistAgent">Orca agent</label>
+        <select id="assistAgent">
+          <option value="codex">Codex</option>
+          <option value="claude">Claude</option>
+          <option value="antigravity">Antigravity</option>
+        </select>
+      </div>
+      <div>
+        <label for="assistModel">Model</label>
+        <select id="assistModel" aria-describedby="assistModelStatus">
+          <option value="">Orca default</option>
+        </select>
+      </div>
+    </div>
+    <p id="assistModelStatus" role="status"></p>
+    <label id="assistImageField" hidden>
+      Workspace image path
+      <input id="assistImagePath" type="text" maxlength="1000" placeholder="figures/equation.png" spellcheck="false" />
+    </label>
+    <label id="assistInstructionLabel" for="assistInstruction">Editing instruction</label>
+    <textarea id="assistInstruction" rows="3" maxlength="2000" autofocus></textarea>
+    <details id="assistContextDetails">
+      <summary>Source and diagnostics sent to the agent</summary>
+      <pre id="assistContext"></pre>
+    </details>
+    <div id="assistComparison" hidden>
+      <div>Original<pre id="assistOriginal"></pre><img id="assistSourceImage" alt="Original equation or table" hidden /></div>
+      <div>Proposed<pre id="assistProposed"></pre></div>
+    </div>
+    <section id="assistExplanation" aria-labelledby="assistExplanationTitle" hidden>
+      <h3 id="assistExplanationTitle">Explanation</h3>
+      <pre id="assistExplanationText" tabindex="0"></pre>
+    </section>
+    <p id="assistStatus" role="status"></p>
+    <div class="assist-actions">
+      <button type="button" id="assistCloseBtn">Close</button>
+      <button type="button" id="assistSendBtn" class="primary">Get proposal</button>
+      <button type="button" id="assistApplyBtn" class="primary" hidden>Apply</button>
+    </div>
+  </dialog>
   <script type="module">
     import { PdfJsViewer } from './pdf-viewer.js'
     import { openDiagnosticSource, renderBuildDiagnostics } from './diagnostics.js'
@@ -956,8 +1071,8 @@
     }
 
     const outlineDepth = new Map([
-      ['part', 0], ['chapter', 0], ['section', 0], ['subsection', 1],
-      ['subsubsection', 2], ['paragraph', 3], ['subparagraph', 4]
+      ['part', 0], ['chapter', 1], ['section', 2], ['subsection', 3],
+      ['subsubsection', 4], ['paragraph', 5], ['subparagraph', 6]
     ])
 
     function readHeadingArgument(text, offset, open) {
@@ -1017,6 +1132,13 @@
       return headings
     }
 
+    function createOutlineList() {
+      const list = document.createElement('ul')
+      list.className = 'outline-list'
+      list.setAttribute('role', 'list')
+      return list
+    }
+
     function renderOutline() {
       const headings = collectHeadings(codeInput.value)
       if (!headings.length) {
@@ -1025,17 +1147,28 @@
         outline.replaceChildren(empty)
         return
       }
-      const items = headings.map(({ line, depth, title }) => {
+      const list = createOutlineList()
+      const ancestors = []
+      for (const { line, depth, title } of headings) {
+        while (ancestors.length && ancestors.at(-1).depth >= depth) ancestors.pop()
+        const parent = ancestors.at(-1)
+        if (parent && !parent.children) {
+          parent.children = createOutlineList()
+          parent.item.append(parent.children)
+        }
+        const item = document.createElement('li')
         const button = document.createElement('button')
         button.type = 'button'
         button.className = 'ghost outline-item'
-        button.style.setProperty('--outline-depth', depth)
         button.title = 'Go to line ' + line
         button.textContent = title
         button.addEventListener('click', () => jumpEditorToLine(line))
-        return button
-      })
-      outline.replaceChildren(...items)
+        item.append(button)
+        const siblings = parent?.children ?? list
+        siblings.append(item)
+        ancestors.push({ depth, item, children: null })
+      }
+      outline.replaceChildren(list)
     }
 
     const pdfViewer = new PdfJsViewer(viewerEl, {
@@ -1095,6 +1228,12 @@
       await pdfViewer.load(pdf, preserveScroll)
     }
 
+    async function sourceDigest(text) {
+      const bytes = new TextEncoder().encode(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'))
+      const digest = await crypto.subtle.digest('SHA-256', bytes)
+      return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+    }
+
     async function runBuild() {
       if (!rootTexPath || building) return
       building = true
@@ -1102,12 +1241,13 @@
       setStatus('building', 'Compiling…')
       try {
         if (session) await session.flush()
-        const res = await window.orca.plugin.request('tex.build', { path: rootTexPath })
+        const editorSource = currentFilePath ? { filePath: currentFilePath, digest: await sourceDigest(codeInput.value) } : undefined
+        const res = await window.orca.plugin.request('tex.build', { path: rootTexPath, ...(editorSource ? { editorSource } : {}) })
         await applyBuildResult(res)
       } catch (err) {
         building = false
         buildBtn.disabled = false
-        setStatus('error', 'Build failed')
+        setStatus('error', err?.message || 'Build failed')
       }
     }
 
@@ -1130,6 +1270,7 @@
     }
 
     async function applyBuildResult(build) {
+      if (build.texPath === rootTexPath && build.logTail !== 'Build already in progress.') lastAssistBuild = build
       building = false
       buildBtn.disabled = false
       renderBuildDiagnostics(diagList, build.diagnostics, revealDiagnostic)
@@ -1272,6 +1413,341 @@
       if (pdfViewer.zoomMode === 'fit') pdfViewer.relayoutPages()
     })
 
+    const assistDialog = $('assistDialog')
+    const assistButton = $('assistSelectionBtn')
+    const assistTask = $('assistTask')
+    const assistAgent = $('assistAgent')
+    const assistModel = $('assistModel')
+    const assistModelStatus = $('assistModelStatus')
+    const assistInstruction = $('assistInstruction')
+    const assistImagePath = $('assistImagePath')
+    const assistSourceImage = $('assistSourceImage')
+    const assistStatus = $('assistStatus')
+    const assistSend = $('assistSendBtn')
+    const assistApply = $('assistApplyBtn')
+    const assistModes = {
+      revise: ['Editing instruction', 'Select a passage to revise. Describe the change you want.'],
+      explain: ['Question about the selection (optional)', 'Select a passage. The agent explains it using the root manuscript and relevant saved project files.'],
+      table: ['Table data and formatting', 'Select or paste your results and describe the desired columns, precision or emphasis.'],
+      draft: ['Equation or diagram description', 'Describe the notation, relationships or layout to turn into LaTeX.'],
+      image: ['Transcription instruction (optional)', 'Enter a PNG or JPEG path relative to the workspace. Use an agent that can view images.'],
+      fix: ['Repair instruction (optional)', 'Uses recent build diagnostics and the selected text or the reported source lines.'],
+      review: ['Review focus (optional)', 'Open an Orca agent session to review the saved manuscript.'],
+      citations: ['Claims or topic (optional)', 'Open an Orca agent session to check claims, references and missing literature in the saved project.'],
+      template: ['Journal or template location', 'Open an Orca agent session to propose a migration patch for the saved project.']
+    }
+    const projectTasks = new Set(['review', 'citations', 'template'])
+    let assistTarget = null
+    let assistSnapshot = null
+    let assistRequest = null
+    let assistModelRequest = null
+    let assistReplacement = null
+    let lastAssistBuild = null
+    let documentLookup = null
+    let documentWorkspaceId = null
+    const assistModelSelections = new Map()
+
+    function setAssistBusy(busy) {
+      for (const control of [assistTask, assistAgent, assistInstruction, assistImagePath, assistSend]) {
+        control.disabled = busy
+      }
+      assistModel.disabled = busy || Boolean(assistModelRequest)
+    }
+
+    function clearAssistProposal() {
+      assistReplacement = null
+      assistApply.hidden = true
+      $('assistComparison').hidden = true
+      $('assistExplanation').hidden = true
+      $('assistExplanationText').textContent = ''
+      assistSourceImage.hidden = true
+      assistSourceImage.removeAttribute('src')
+      assistStatus.textContent = ''
+    }
+
+    function matchingAssistSource(snapshot) {
+      return snapshot && snapshot.filePath === currentFilePath && snapshot.source === codeInput.value
+    }
+
+    async function loadAssistModels() {
+      assistModelRequest?.abort()
+      const request = new AbortController()
+      assistModelRequest = request
+      const agent = assistAgent.value
+      const defaultOption = new Option('Orca default', '')
+      assistModel.replaceChildren(defaultOption)
+      assistModel.disabled = true
+      assistModelStatus.textContent = 'Loading available models…'
+      try {
+        const { models } = await window.orca.plugin.request('tex.assistModels', {
+          agent, filePath: currentFilePath
+        }, { signal: request.signal, timeoutMs: 30_000 })
+        if (request.signal.aborted || !assistDialog.open) return
+        const seen = new Set()
+        for (const { id, label, isDefault } of models) {
+          if (seen.has(id)) continue
+          seen.add(id)
+          assistModel.add(new Option(label, id))
+          if (isDefault) defaultOption.text = 'Orca default · ' + label
+        }
+        const selected = assistModelSelections.get(agent)
+        assistModel.value = seen.has(selected) ? selected : ''
+        assistModelStatus.textContent = seen.size ? '' : 'No explicit models are available. Orca default is available.'
+      } catch (error) {
+        if (!request.signal.aborted) {
+          assistModelStatus.textContent = error?.message || 'The model catalog is unavailable. Orca default is available.'
+        }
+      } finally {
+        if (assistModelRequest === request) {
+          assistModelRequest = null
+          assistModel.disabled = Boolean(assistRequest)
+        }
+      }
+    }
+
+    function describeAssistTask() {
+      const kind = assistTask.value
+      const [label, help] = assistModes[kind]
+      const project = projectTasks.has(kind)
+      clearAssistProposal()
+      $('assistInstructionLabel').textContent = label
+      $('assistHelp').textContent = help
+      $('assistImageField').hidden = kind !== 'image'
+      $('assistContextDetails').hidden = project
+      $('assistContextDetails').open = false
+      assistSend.textContent = project ? 'Open agent session' : kind === 'explain' ? 'Explain selection' : 'Get proposal'
+      $('assistContext').textContent = project ? '' : (assistTarget?.selection || '(Cursor insertion)')
+    }
+
+    function buildAssistSnapshot(kind) {
+      const { source, filePath } = assistTarget
+      let { start, end } = assistTarget
+      let details = ''
+      let insertBeforeEnd = false
+      if (start === end && (kind === 'table' || kind === 'draft' || kind === 'image')) {
+        const documentEnd = source.match(/^[ \t]*\\end\{document\}[ \t]*(?:%[^\n]*)?$/m)
+        if (documentEnd && start >= documentEnd.index) {
+          start = end = documentEnd.index
+          insertBeforeEnd = true
+        }
+      }
+      if (kind === 'image') {
+        details = assistImagePath.value.trim()
+        if (!details) throw new Error('Enter the workspace image path.')
+      }
+      if (kind === 'fix') {
+        const build = lastAssistBuild
+        if (!build || build.texPath !== rootTexPath) {
+          throw new Error('Build this document first so the agent has a compiler log.')
+        }
+        const diagnostics = build.diagnostics.filter(item => build.ok || item.level === 'error')
+        const here = diagnostics.filter(item => item.location?.filePath === filePath)
+        const relevant = here.length ? here : diagnostics.filter(item => !item.location)
+        if (start === end) {
+          const line = here[0]?.location.line
+          if (!line && diagnostics.some(item => item.location)) {
+            throw new Error('Open the source file from its build diagnostic to propose a fix there.')
+          }
+          if (!line) throw new Error('Select the suspected source lines and open AI Assist again.')
+          const lines = source.split('\n')
+          if (line > lines.length) throw new Error('Run Build again to refresh the reported source lines.')
+          const first = Math.max(0, line - 2)
+          start = lines.slice(0, first).reduce((offset, text) => offset + text.length + 1, 0)
+          end = start + lines.slice(first, line + 1).join('\n').length
+        }
+        details = [relevant.slice(0, 3).map(item => item.message).join('\n').slice(0, 600), build.logTail.slice(-450)]
+          .filter(Boolean).join('\n')
+      }
+      const selection = source.slice(start, end)
+      if ((kind === 'revise' || kind === 'fix' || kind === 'explain') && !selection.trim()) {
+        throw new Error('Select the source text and open AI Assist again.')
+      }
+      if (selection.length > 6000) throw new Error('Select a passage of at most 6,000 characters.')
+      const before = source.slice(Math.max(0, start - 250), start)
+      const after = source.slice(end, end + 250)
+      const headings = source.slice(Math.max(0, start - 24_000), start)
+        .match(/^[ \t]*\\(?:part|chapter|section|subsection|subsubsection)\*?(?:\[[^\]\n]*\])?\{[^\n]*$/gm)
+      const section = headings?.at(-1)?.trim().slice(0, 180) || ''
+      return { source, filePath, start, end, kind, insertBeforeEnd, input: { filePath, selection, before, after, section, kind, details } }
+    }
+
+    assistButton.addEventListener('click', async () => {
+      if (!currentFilePath || assistDialog.open) return
+      assistButton.disabled = true
+      try {
+        const currentLookup = { head: session.value.slice(0, 300), length: session.value.length }
+        let identified = await window.orca.plugin.request('tex.identifyFile', currentLookup)
+        if (!identified.filePath && (currentLookup.head !== documentLookup.head || currentLookup.length !== documentLookup.length)) {
+          identified = await window.orca.plugin.request('tex.identifyFile', documentLookup)
+        }
+        if (!identified.filePath) throw new Error('Could not locate this document in the active workspace.')
+        if (identified.workspaceId !== documentWorkspaceId || identified.rootPath !== rootTexPath) lastAssistBuild = null
+        currentFilePath = identified.filePath
+        rootTexPath = identified.rootPath
+        documentWorkspaceId = identified.workspaceId
+      } catch (error) {
+        setStatus('error', error?.message || 'Could not locate the active LaTeX workspace.')
+        return
+      } finally {
+        assistButton.disabled = false
+      }
+      const { value: source, selectionStart: start, selectionEnd: end } = codeInput
+      assistTarget = { filePath: currentFilePath, source, start, end, selection: source.slice(start, end) }
+      assistSnapshot = null
+      assistInstruction.value = ''
+      assistImagePath.value = ''
+      assistTask.value = start !== end ? 'revise' :
+        (lastAssistBuild && !lastAssistBuild.ok ? 'fix' : 'table')
+      setAssistBusy(false)
+      describeAssistTask()
+      assistDialog.showModal()
+      assistTask.focus()
+      void loadAssistModels()
+    })
+
+    assistTask.addEventListener('change', () => {
+      assistInstruction.value = ''
+      describeAssistTask()
+    })
+    assistInstruction.addEventListener('input', clearAssistProposal)
+    assistImagePath.addEventListener('input', clearAssistProposal)
+    assistAgent.addEventListener('change', () => {
+      clearAssistProposal()
+      void loadAssistModels()
+    })
+    assistModel.addEventListener('change', () => {
+      assistModelSelections.set(assistAgent.value, assistModel.value)
+      clearAssistProposal()
+    })
+    assistSourceImage.addEventListener('error', () => { assistSourceImage.hidden = true })
+
+    assistSend.addEventListener('click', async () => {
+      if (assistRequest) return
+      const kind = assistTask.value
+      const instruction = assistInstruction.value.trim()
+      const agent = assistAgent.value
+      const agentLabel = assistAgent.selectedOptions[0].text
+      const model = assistModel.value
+      const modelInput = model ? { model } : {}
+      const explain = kind === 'explain'
+      if (!matchingAssistSource(assistTarget)) {
+        assistStatus.textContent = 'The document changed. Close AI Assist and reopen it.'
+        return
+      }
+      const project = projectTasks.has(kind)
+      const request = new AbortController()
+      assistRequest = request
+      clearAssistProposal()
+      setAssistBusy(true)
+      assistStatus.textContent = 'Waiting for ' + (model ? assistModel.selectedOptions[0].text : agentLabel) + '…'
+      try {
+        if (project) {
+          if (!rootTexPath) throw new Error('Open the root LaTeX document first.')
+          if (kind === 'template' && !instruction) throw new Error('Enter the journal or template location.')
+          await session.flush()
+          const digest = await sourceDigest(codeInput.value)
+          request.signal.throwIfAborted()
+          await window.orca.plugin.request('tex.assistProject', {
+            agent, ...modelInput, task: kind, filePath: currentFilePath, rootPath: rootTexPath, instruction, sourceDigest: digest
+          }, { signal: request.signal })
+          if (!request.signal.aborted && assistDialog.open) {
+            assistDialog.close()
+            setStatus('ok', 'Continue in the ' + agentLabel + ' session')
+          }
+          return
+        }
+        if (codeInput.readOnly && !explain) throw new Error('Open a writable document to propose an edit.')
+        const snapshot = buildAssistSnapshot(kind)
+        if (explain && !rootTexPath) throw new Error('Open the root LaTeX document first.')
+        if (!instruction && (kind === 'revise' || kind === 'draft')) {
+          throw new Error('Enter an instruction for the proposal.')
+        }
+        if (!instruction && kind === 'table' && !snapshot.input.selection.trim()) {
+          throw new Error('Select or paste the table data.')
+        }
+        assistSnapshot = snapshot
+        const { before, selection, after, section, details } = snapshot.input
+        $('assistContext').textContent = [section, before, selection, after, details].filter(Boolean).join('\n\n')
+        const contextInput = explain ? { documentContext: {
+          rootPath: rootTexPath,
+          line: snapshot.source.slice(0, snapshot.start).split('\n').length,
+          locale: window.orca.locale || 'en'
+        } } : {}
+        const result = await window.orca.plugin.request('tex.assistSelection', {
+          ...snapshot.input, ...contextInput, ...modelInput, instruction, agent
+        }, { signal: request.signal, timeoutMs: 120_000 })
+        if (request.signal.aborted || !assistDialog.open) return
+        if (!matchingAssistSource(snapshot) || (codeInput.readOnly && !explain)) {
+          throw new Error('The document changed. Close AI Assist and reopen it.')
+        }
+        const replacement = result?.replacement
+        const explanation = typeof result?.explanation === 'string' ? result.explanation : ''
+        if (explain) {
+          if (!explanation.trim()) throw new Error('The agent did not return an explanation.')
+          const text = $('assistExplanationText')
+          text.textContent = explanation
+          $('assistExplanation').hidden = false
+          assistStatus.textContent = ''
+          text.focus()
+          return
+        }
+        if (typeof replacement !== 'string' || !replacement.trim()) {
+          throw new Error(explanation || 'The agent returned an empty proposal.')
+        }
+        assistReplacement = snapshot.insertBeforeEnd ? replacement.trimEnd() + '\n' : replacement
+        const insertionHint = snapshot.insertBeforeEnd ? '(Insert before document end)' : '(Cursor insertion)'
+        $('assistOriginal').textContent = kind === 'image' ? details : (selection || insertionHint)
+        $('assistProposed').textContent = assistReplacement
+        if (kind === 'image' && /^data:image\/(?:png|jpeg);base64,/.test(result.sourceImage ?? '')) {
+          assistSourceImage.src = result.sourceImage
+          assistSourceImage.hidden = false
+        }
+        $('assistComparison').hidden = false
+        assistApply.hidden = replacement === selection
+        assistStatus.textContent = explanation || (assistApply.hidden ? 'The agent proposed no change.' : '')
+      } catch (error) {
+        if (!request.signal.aborted && assistDialog.open) {
+          assistStatus.textContent = error?.message || ('Could not get a proposal from ' + agentLabel + '.')
+        }
+      } finally {
+        if (assistRequest === request) {
+          assistRequest = null
+          setAssistBusy(false)
+        }
+      }
+    })
+
+    $('assistCloseBtn').addEventListener('click', () => assistDialog.close())
+    assistDialog.addEventListener('close', () => {
+      assistRequest?.abort()
+      assistRequest = null
+      assistModelRequest?.abort()
+      assistModelRequest = null
+      assistTarget = null
+      assistSnapshot = null
+      clearAssistProposal()
+      codeInput.focus()
+    })
+
+    assistApply.addEventListener('click', () => {
+      const snapshot = assistSnapshot
+      const replacement = assistReplacement
+      if (replacement === null || !matchingAssistSource(snapshot) || codeInput.readOnly) {
+        assistApply.hidden = true
+        assistStatus.textContent = 'The document changed. Close AI Assist and reopen it.'
+        return
+      }
+      assistDialog.close()
+      codeInput.focus()
+      codeInput.setSelectionRange(snapshot.start, snapshot.end)
+      // A native textarea edit preserves undo and triggers the document session's input handler.
+      if (!document.execCommand('insertText', false, replacement)) {
+        setStatus('error', 'Could not apply the edit. The source is unchanged.')
+        return
+      }
+      setStatus('', 'Edit applied · Save to build')
+    })
+
     // --- Bootstrap ---
     async function bootstrap() {
       if (!window.orca || !window.orca.document) {
@@ -1292,13 +1768,20 @@
         syncEditorScroll()
       })
 
-      const head = session.value.slice(0, 300)
-      const identified = await window.orca.plugin.request('tex.identifyFile', {
-        head,
+      documentLookup = {
+        head: session.value.slice(0, 300),
         length: session.value.length
-      })
+      }
+      let identified = await window.orca.plugin.request('tex.identifyFile', documentLookup)
+      if (!identified.filePath) {
+        // Orca can mount this frame before a newly opened folder appears in the workspace context.
+        await new Promise(resolve => setTimeout(resolve, 250))
+        identified = await window.orca.plugin.request('tex.identifyFile', documentLookup)
+      }
       currentFilePath = identified.filePath
       rootTexPath = identified.rootPath
+      documentWorkspaceId = identified.workspaceId
+      assistButton.disabled = !currentFilePath
 
       window.orca.plugin.on('tex.buildStarted', ({ path }) => {
         if (path !== rootTexPath) return
@@ -1322,6 +1805,11 @@
 
       if (rootTexPath) {
         const sel = await window.orca.plugin.request('tex.select', { path: rootTexPath })
+        if (lastAssistBuild || building) return
+        if (sel.lastBuild && !building) {
+          await applyBuildResult({ ...sel.lastBuild, pdf: sel.existingPdf })
+          return
+        }
         if (sel.existingPdf) {
           await loadPdf(sel.existingPdf, false)
           setStatus('ok', `Ready · ${sel.existingPdf.pages}p`)

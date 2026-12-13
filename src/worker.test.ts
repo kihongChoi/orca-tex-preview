@@ -4,6 +4,34 @@ import * as path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
+test('reads a Codex proposal wrapped inside a LaTeX row break', () => {
+  const begin = 'TEX_EDIT_BEGIN_sample'
+  const end = 'TEX_EDIT_END_sample'
+  const replacement = [String.raw`A & $91.2 \pm 0.4$ \\`, String.raw`\hline`, String.raw`B & $\mathbf{93.0} \pm 0.3$ \\`].join('\n')
+  const payload = JSON.stringify({ replacement, explanation: 'The higher mean is bold.' })
+  const wrap = payload.indexOf('\\n') + 1
+  assert.deepEqual(main.readSelectionProposal([
+    '• ' + begin,
+    '  ' + payload.slice(0, wrap),
+    '  ' + payload.slice(wrap),
+    '  ' + end
+  ], begin, end), { replacement, explanation: 'The higher mean is bold.' })
+})
+
+test('returns a JSON proposal without unset optional fields', () => {
+  const replacement = String.raw`\textbf{Results}`
+  assert.deepEqual(main.readSelectionProposal([
+    'TEX_EDIT_BEGIN_sample', JSON.stringify({ replacement }), 'TEX_EDIT_END_sample'
+  ], 'TEX_EDIT_BEGIN_sample', 'TEX_EDIT_END_sample'), { replacement })
+})
+
+test('accepts a contextual explanation without a replacement', () => {
+  const explanation = 'The symbol is defined in methods.tex:12.\nThe result follows from that definition.'.repeat(15)
+  assert.deepEqual(main.readSelectionProposal([
+    'TEX_EDIT_BEGIN_sample', JSON.stringify({ replacement: '', explanation }), 'TEX_EDIT_END_sample'
+  ], 'TEX_EDIT_BEGIN_sample', 'TEX_EDIT_END_sample'), { replacement: '', explanation })
+})
+
 test('parseLatexDiagnostics extracts errors and warnings', () => {
   const sample = [
     'This is pdfTeX, Version 3.141592653',
@@ -161,6 +189,9 @@ test('file requests enforce workspace containment and compiler allowlisting', as
         }), { opened: false })
       }
       await assert.rejects(worker.request('tex.build', { path: 'main.tex', compiler: 'unknown' }))
+      await assert.rejects(worker.request('tex.build', {
+        path: 'main.tex', editorSource: { filePath: 'main.tex', digest: '0'.repeat(64) }
+      }), /Save the changes in Orca/)
       assert.deepEqual(await worker.request('tex.synctexInverse', {
         pdfPath: 'linked/preview.pdf', page: 1, x: 12, y: 12, openInOrca: true
       }), { hit: null })
